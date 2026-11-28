@@ -508,7 +508,7 @@ def run() -> None:
     # One validated Keycloak principal can hold a separate global platform
     # operator record and an explicitly provisioned tenant membership.
     # Platform status itself must not create tenant access.
-    platform_membership_a = create_membership(
+    create_membership(
         api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["platform"], "FacilityViewer"
     )
     platform_contexts = require_status(
@@ -552,6 +552,11 @@ def run() -> None:
         api, "POST", "/api/v1/hospitals/00000000-0000-0000-0000-000000000000/patients",
         tokens["platform"], tenant_a, 403,
         {"givenName": "CI", "middleName": None, "familyName": "PlatformIdentity", "dateOfBirth": "1990-01-02"}
+    )
+
+    print(
+        "Verified one real Keycloak identity is both a PlatformOperator and an explicit "
+        "FacilityViewer tenant member, without Tenant B, patient, clinical or IPD privilege expansion."
     )
 
     # The same external user has different persisted roles in two tenants.
