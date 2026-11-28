@@ -2047,6 +2047,7 @@ def run() -> None:
         200,
     )
     available_cancellation_slots = [slot for slot in cancellation_slots if slot.get("isAvailable") is True]
+    available_cancellation_slots.sort(key=lambda slot: slot.get("startsAtUtc") or "")
     if len(available_cancellation_slots) != 3:
         raise AssertionError(
             f"Expected three available synthetic cancellation slots; received {cancellation_slots!r}"
@@ -2101,7 +2102,9 @@ def run() -> None:
             {
                 "availabilitySessionId": cancellation_session_id,
                 "patientId": cancellation_ui_patient_id,
-                "slotStartsAtUtc": available_cancellation_slots[0].get("startsAtUtc"),
+                # Keep the first chronological slot for the checked-in
+                # guard so it retains margin inside the API's 60-minute window.
+                "slotStartsAtUtc": available_cancellation_slots[1].get("startsAtUtc"),
                 "reason": "Synthetic browser cancellation acceptance",
             },
         ),
@@ -2113,7 +2116,7 @@ def run() -> None:
     if cancellation_ui_appointment.get("status") != "Booked":
         raise AssertionError(f"Browser cancellation appointment was not Booked: {cancellation_ui_appointment!r}")
 
-    check_in_slot_starts_at_utc = available_cancellation_slots[1].get("startsAtUtc")
+    check_in_slot_starts_at_utc = available_cancellation_slots[0].get("startsAtUtc")
     if not check_in_slot_starts_at_utc:
         raise AssertionError("Synthetic checked-in cancellation slot did not return its UTC start instant.")
     check_in_slot_utc = datetime.fromisoformat(check_in_slot_starts_at_utc.replace("Z", "+00:00"))
