@@ -505,6 +505,60 @@ def run() -> None:
     set_tenant_active(api, tokens["platform"], tenant_a)
     set_tenant_active(api, tokens["platform"], tenant_b)
 
+    # One validated Keycloak principal can hold a separate global platform
+    # operator record and an explicitly provisioned tenant membership.
+    # Platform status itself must not create tenant access.
+    create_membership(
+        api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["platform"], "FacilityViewer"
+    )
+    platform_contexts = require_status(
+        "Read PlatformOperator identity's explicit tenant membership",
+        api.call("GET", "/api/v1/me/tenant-contexts?page=1&pageSize=50", tokens["platform"]),
+        200,
+    )
+    platform_items = platform_contexts.get("items", [])
+    if platform_contexts.get("totalCount") != 1 or len(platform_items) != 1:
+        raise AssertionError(
+            f"PlatformOperator identity should have exactly its explicit Tenant A membership: {platform_contexts!r}"
+        )
+    platform_context = platform_items[0]
+    if (
+        platform_context.get("tenantId") != tenant_a
+        or platform_context.get("role") != "FacilityViewer"
+        or set(platform_context.get("permissions", [])) != {"facility.read"}
+    ):
+        raise AssertionError(f"Unexpected PlatformOperator tenant membership: {platform_context!r}")
+    if set(platform_context.get("permissions", [])).intersection(
+        {"patient.read", "patient.identity.read", "patient.register", "encounter.read", "encounter.manage", "inpatient.read", "inpatient.admit"}
+    ):
+        raise AssertionError("PlatformOperator FacilityViewer membership gained patient, clinical or IPD permissions.")
+    operator_status_after_membership = require_status(
+        "PlatformOperator status remains independent of tenant membership",
+        api.call("GET", "/api/v1/platform/operator/status", tokens["platform"]),
+        200,
+    )
+    if operator_status_after_membership.get("isPlatformOperator") is not True:
+        raise AssertionError("Tenant membership changed the independent PlatformOperator registry status.")
+    expect_api_status(
+        "PlatformOperator identity can use its explicit FacilityViewer membership in Tenant A",
+        api, "GET", "/api/v1/hospitals", tokens["platform"], tenant_a, 200
+    )
+    expect_api_status(
+        "PlatformOperator identity without Tenant B membership cannot select Tenant B",
+        api, "GET", "/api/v1/hospitals", tokens["platform"], tenant_b, 403
+    )
+    expect_api_status(
+        "PlatformOperator FacilityViewer membership cannot register patients",
+        api, "POST", "/api/v1/hospitals/00000000-0000-0000-0000-000000000000/patients",
+        tokens["platform"], tenant_a, 403,
+        {"givenName": "CI", "middleName": None, "familyName": "PlatformIdentity", "dateOfBirth": "1990-01-02"}
+    )
+
+    print(
+        "Verified one real Keycloak identity is both a PlatformOperator and an explicit "
+        "FacilityViewer tenant member, without Tenant B, patient, clinical or IPD privilege expansion."
+    )
+
     # The same external user has different persisted roles in two tenants.
     membership_a = create_membership(
         api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["shared"], "HospitalAdmin"
@@ -935,9 +989,10 @@ def run() -> None:
 
     # IPD permissions are intentionally not granted to any current tenant role
     # until the hospital-approved six-role matrix is accepted. Verify all five
-    # persisted tenant roles and the platform-only operator identity using real
-    # Keycloak-issued tokens. The API integration suite separately covers the
-    # dual PlatformOperator + tenant-membership scenario.
+    # persisted tenant roles and the PlatformOperator identity using real
+    # Keycloak-issued tokens. The platform identity also has a separately
+    # provisioned FacilityViewer membership in Tenant A; this grants no IPD or
+    # clinical access and does not create membership in Tenant B.
     zero_id = "00000000-0000-0000-0000-000000000000"
     ipd_routes = (
         ("GET", f"/api/v1/hospitals/{hospital_a}/ipd/admissions?page=1&pageSize=25", None),
@@ -1647,6 +1702,16 @@ def run() -> None:
         datetime.now(appointment_zone) + timedelta(minutes=5)
     ).replace(second=0, microsecond=0)
     appointment_end = appointment_start + timedelta(minutes=10)
+    if appointment_end.date() != appointment_start.date():
+        # Never publish a local availability window that wraps over midnight.
+        # Moving to the next local midnight keeps this test slot future-dated
+        # and within the API's 60-minute pre-check-in acceptance window.
+        next_local_date = appointment_start.date() + timedelta(days=1)
+        appointment_start = datetime(
+            next_local_date.year, next_local_date.month, next_local_date.day,
+            0, 0, tzinfo=appointment_zone
+        )
+        appointment_end = appointment_start + timedelta(minutes=10)
     appointment_date = appointment_start.date().isoformat()
 
     provider_profile = require_status(
@@ -1933,10 +1998,24 @@ def run() -> None:
     ).replace(second=0, microsecond=0)
     cancellation_session_start += timedelta(minutes=(-cancellation_session_start.minute) % 5)
     cancellation_session_end = cancellation_session_start + timedelta(minutes=15)
+    if cancellation_session_end.date() != cancellation_session_start.date():
+        # The integration script can reach this phase minutes after the first
+        # session was generated. If the second slot now crosses midnight,
+        # move it to the next local midnight rather than reusing the first
+        # session's localDate with a wrapped end time.
+        next_local_date = cancellation_session_start.date() + timedelta(days=1)
+        cancellation_session_start = datetime(
+            next_local_date.year, next_local_date.month, next_local_date.day,
+            0, 0, tzinfo=appointment_zone
+        )
+        cancellation_session_end = cancellation_session_start + timedelta(minutes=15)
+    cancellation_session_date = cancellation_session_start.date().isoformat()
+    if cancellation_session_end.date() != cancellation_session_start.date():
+        raise AssertionError("Cancellation acceptance availability must remain within one local date.")
     cancellation_session_payload = {
         "departmentId": department_a,
         "providerStaffId": provider_staff_id,
-        "localDate": appointment_date,
+        "localDate": cancellation_session_date,
         "startLocalTime": cancellation_session_start.time().isoformat(timespec="seconds"),
         "endLocalTime": cancellation_session_end.time().isoformat(timespec="seconds"),
         "slotDurationMinutes": 5,
@@ -1968,6 +2047,7 @@ def run() -> None:
         200,
     )
     available_cancellation_slots = [slot for slot in cancellation_slots if slot.get("isAvailable") is True]
+    available_cancellation_slots.sort(key=lambda slot: slot.get("startsAtUtc") or "")
     if len(available_cancellation_slots) != 3:
         raise AssertionError(
             f"Expected three available synthetic cancellation slots; received {cancellation_slots!r}"
@@ -2022,7 +2102,9 @@ def run() -> None:
             {
                 "availabilitySessionId": cancellation_session_id,
                 "patientId": cancellation_ui_patient_id,
-                "slotStartsAtUtc": available_cancellation_slots[0].get("startsAtUtc"),
+                # Keep the first chronological slot for the checked-in
+                # guard so it retains margin inside the API's 60-minute window.
+                "slotStartsAtUtc": available_cancellation_slots[1].get("startsAtUtc"),
                 "reason": "Synthetic browser cancellation acceptance",
             },
         ),
@@ -2034,7 +2116,7 @@ def run() -> None:
     if cancellation_ui_appointment.get("status") != "Booked":
         raise AssertionError(f"Browser cancellation appointment was not Booked: {cancellation_ui_appointment!r}")
 
-    check_in_slot_starts_at_utc = available_cancellation_slots[1].get("startsAtUtc")
+    check_in_slot_starts_at_utc = available_cancellation_slots[0].get("startsAtUtc")
     if not check_in_slot_starts_at_utc:
         raise AssertionError("Synthetic checked-in cancellation slot did not return its UTC start instant.")
     check_in_slot_utc = datetime.fromisoformat(check_in_slot_starts_at_utc.replace("Z", "+00:00"))
@@ -2152,9 +2234,17 @@ def run() -> None:
         "FacilityViewer cannot create a hospital",
         api, "POST", "/api/v1/hospitals", tokens["shared"], tenant_b, 403
     )
+    # PlatformOperator status does not substitute for tenant permissions.
+    # This principal has FacilityViewer only in Tenant A: it can read A but
+    # cannot create facilities or select Tenant B.
     expect_api_status(
-        "Platform operator without tenant membership cannot select tenant A",
-        api, "GET", "/api/v1/hospitals", tokens["platform"], tenant_a, 403
+        "PlatformOperator FacilityViewer cannot create a hospital",
+        api, "POST", "/api/v1/hospitals", tokens["platform"], tenant_a, 403,
+        {"name": "CI Forbidden Platform Hospital", "code": f"PLATFORM-{suffix.upper()}"}
+    )
+    expect_api_status(
+        "PlatformOperator without Tenant B membership cannot select Tenant B",
+        api, "GET", "/api/v1/hospitals", tokens["platform"], tenant_b, 403
     )
 
     expect_api_status(
@@ -2257,6 +2347,7 @@ def run() -> None:
                 "appointmentSlotStartsAtUtc": appointment_slot_starts_at_utc,
                 "appointmentPatientId": appointment_patient_id,
                 "appointmentPatientFamilyName": appointment_patient_family_name,
+                "appointmentManagementCancelDateLocal": cancellation_session_date,
                 "appointmentManagementCancelPatientId": cancellation_ui_patient_id,
                 "appointmentManagementCancelAppointmentId": cancellation_ui_appointment_id,
                 "appointmentManagementCancelPatientFamilyName": cancellation_ui_family_name,
@@ -2270,6 +2361,10 @@ def run() -> None:
     )
     browser_user_path.chmod(0o600)
 
+    print(
+        "Prepared the separate appointment-management cancellation fixture for "
+        f"hospital-local date {cancellation_session_date}."
+    )
     browser_manifest = json.loads(browser_user_path.read_text(encoding="utf-8"))
     required_browser_roles = {
         "platform",
@@ -2306,6 +2401,7 @@ def run() -> None:
         "appointmentSlotStartsAtUtc",
         "appointmentPatientId",
         "appointmentPatientFamilyName",
+        "appointmentManagementCancelDateLocal",
         "appointmentManagementCancelPatientId",
         "appointmentManagementCancelAppointmentId",
         "appointmentManagementCancelPatientFamilyName",
