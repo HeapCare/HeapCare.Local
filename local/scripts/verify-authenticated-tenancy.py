@@ -1702,6 +1702,16 @@ def run() -> None:
         datetime.now(appointment_zone) + timedelta(minutes=5)
     ).replace(second=0, microsecond=0)
     appointment_end = appointment_start + timedelta(minutes=10)
+    if appointment_end.date() != appointment_start.date():
+        # Never publish a local availability window that wraps over midnight.
+        # Moving to the next local midnight keeps this test slot future-dated
+        # and within the API's 60-minute pre-check-in acceptance window.
+        next_local_date = appointment_start.date() + timedelta(days=1)
+        appointment_start = datetime(
+            next_local_date.year, next_local_date.month, next_local_date.day,
+            0, 0, tzinfo=appointment_zone
+        )
+        appointment_end = appointment_start + timedelta(minutes=10)
     appointment_date = appointment_start.date().isoformat()
 
     provider_profile = require_status(
@@ -1988,10 +1998,24 @@ def run() -> None:
     ).replace(second=0, microsecond=0)
     cancellation_session_start += timedelta(minutes=(-cancellation_session_start.minute) % 5)
     cancellation_session_end = cancellation_session_start + timedelta(minutes=15)
+    if cancellation_session_end.date() != cancellation_session_start.date():
+        # The integration script can reach this phase minutes after the first
+        # session was generated. If the second slot now crosses midnight,
+        # move it to the next local midnight rather than reusing the first
+        # session's localDate with a wrapped end time.
+        next_local_date = cancellation_session_start.date() + timedelta(days=1)
+        cancellation_session_start = datetime(
+            next_local_date.year, next_local_date.month, next_local_date.day,
+            0, 0, tzinfo=appointment_zone
+        )
+        cancellation_session_end = cancellation_session_start + timedelta(minutes=15)
+    cancellation_session_date = cancellation_session_start.date().isoformat()
+    if cancellation_session_end.date() != cancellation_session_start.date():
+        raise AssertionError("Cancellation acceptance availability must remain within one local date.")
     cancellation_session_payload = {
         "departmentId": department_a,
         "providerStaffId": provider_staff_id,
-        "localDate": appointment_date,
+        "localDate": cancellation_session_date,
         "startLocalTime": cancellation_session_start.time().isoformat(timespec="seconds"),
         "endLocalTime": cancellation_session_end.time().isoformat(timespec="seconds"),
         "slotDurationMinutes": 5,
