@@ -2361,6 +2361,10 @@ def run() -> None:
     )
     browser_user_path.chmod(0o600)
 
+    print(
+        "Prepared the separate appointment-management cancellation fixture for "
+        f"hospital-local date {cancellation_session_date}."
+    )
     browser_manifest = json.loads(browser_user_path.read_text(encoding="utf-8"))
     required_browser_roles = {
         "platform",
