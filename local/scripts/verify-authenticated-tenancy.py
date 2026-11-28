@@ -505,6 +505,55 @@ def run() -> None:
     set_tenant_active(api, tokens["platform"], tenant_a)
     set_tenant_active(api, tokens["platform"], tenant_b)
 
+    # One validated Keycloak principal can hold a separate global platform
+    # operator record and an explicitly provisioned tenant membership.
+    # Platform status itself must not create tenant access.
+    platform_membership_a = create_membership(
+        api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["platform"], "FacilityViewer"
+    )
+    platform_contexts = require_status(
+        "Read PlatformOperator identity's explicit tenant membership",
+        api.call("GET", "/api/v1/me/tenant-contexts?page=1&pageSize=50", tokens["platform"]),
+        200,
+    )
+    platform_items = platform_contexts.get("items", [])
+    if platform_contexts.get("totalCount") != 1 or len(platform_items) != 1:
+        raise AssertionError(
+            f"PlatformOperator identity should have exactly its explicit Tenant A membership: {platform_contexts!r}"
+        )
+    platform_context = platform_items[0]
+    if (
+        platform_context.get("tenantId") != tenant_a
+        or platform_context.get("role") != "FacilityViewer"
+        or set(platform_context.get("permissions", [])) != {"facility.read"}
+    ):
+        raise AssertionError(f"Unexpected PlatformOperator tenant membership: {platform_context!r}")
+    if set(platform_context.get("permissions", [])).intersection(
+        {"patient.read", "patient.identity.read", "patient.register", "encounter.read", "encounter.manage", "inpatient.read", "inpatient.admit"}
+    ):
+        raise AssertionError("PlatformOperator FacilityViewer membership gained patient, clinical or IPD permissions.")
+    operator_status_after_membership = require_status(
+        "PlatformOperator status remains independent of tenant membership",
+        api.call("GET", "/api/v1/platform/operator/status", tokens["platform"]),
+        200,
+    )
+    if operator_status_after_membership.get("isPlatformOperator") is not True:
+        raise AssertionError("Tenant membership changed the independent PlatformOperator registry status.")
+    expect_api_status(
+        "PlatformOperator identity can use its explicit FacilityViewer membership in Tenant A",
+        api, "GET", "/api/v1/hospitals", tokens["platform"], tenant_a, 200
+    )
+    expect_api_status(
+        "PlatformOperator identity without Tenant B membership cannot select Tenant B",
+        api, "GET", "/api/v1/hospitals", tokens["platform"], tenant_b, 403
+    )
+    expect_api_status(
+        "PlatformOperator FacilityViewer membership cannot register patients",
+        api, "POST", "/api/v1/hospitals/00000000-0000-0000-0000-000000000000/patients",
+        tokens["platform"], tenant_a, 403,
+        {"givenName": "CI", "middleName": None, "familyName": "PlatformIdentity", "dateOfBirth": "1990-01-02"}
+    )
+
     # The same external user has different persisted roles in two tenants.
     membership_a = create_membership(
         api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["shared"], "HospitalAdmin"
@@ -935,9 +984,10 @@ def run() -> None:
 
     # IPD permissions are intentionally not granted to any current tenant role
     # until the hospital-approved six-role matrix is accepted. Verify all five
-    # persisted tenant roles and the platform-only operator identity using real
-    # Keycloak-issued tokens. The API integration suite separately covers the
-    # dual PlatformOperator + tenant-membership scenario.
+    # persisted tenant roles and the PlatformOperator identity using real
+    # Keycloak-issued tokens. The platform identity also has a separately
+    # provisioned FacilityViewer membership in Tenant A; this grants no IPD or
+    # clinical access and does not create membership in Tenant B.
     zero_id = "00000000-0000-0000-0000-000000000000"
     ipd_routes = (
         ("GET", f"/api/v1/hospitals/{hospital_a}/ipd/admissions?page=1&pageSize=25", None),
@@ -2152,9 +2202,17 @@ def run() -> None:
         "FacilityViewer cannot create a hospital",
         api, "POST", "/api/v1/hospitals", tokens["shared"], tenant_b, 403
     )
+    # PlatformOperator status does not substitute for tenant permissions.
+    # This principal has FacilityViewer only in Tenant A: it can read A but
+    # cannot create facilities or select Tenant B.
     expect_api_status(
-        "Platform operator without tenant membership cannot select tenant A",
-        api, "GET", "/api/v1/hospitals", tokens["platform"], tenant_a, 403
+        "PlatformOperator FacilityViewer cannot create a hospital",
+        api, "POST", "/api/v1/hospitals", tokens["platform"], tenant_a, 403,
+        {"name": "CI Forbidden Platform Hospital", "code": f"PLATFORM-{suffix.upper()}"}
+    )
+    expect_api_status(
+        "PlatformOperator without Tenant B membership cannot select Tenant B",
+        api, "GET", "/api/v1/hospitals", tokens["platform"], tenant_b, 403
     )
 
     expect_api_status(
