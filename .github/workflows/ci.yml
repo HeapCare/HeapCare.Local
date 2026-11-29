@@ -376,6 +376,7 @@ jobs:
         with:
           repository: HeapCare/HeapCare.Api
           # HeapCare.Api M3 provider administration is merged; validate against main.
+          # HeapCare.Api invitation API is merged; validate against main.
           ref: main
           path: HeapCare.Api
 
@@ -407,6 +408,14 @@ jobs:
             git -C "$checkout" rev-parse HEAD
             git -C "$checkout" log -1 --format='%H %s'
           done
+
+      - name: Verify the invitation API migration is present
+        shell: bash
+        run: |
+          migration_dir="HeapCare.Api/src/HeapCare.Infrastructure/Persistence/Migrations"
+          test -f "$migration_dir/20261129173901_AddTenantInvitations.cs"
+          test -f "$migration_dir/20261129173901_AddTenantInvitations.Designer.cs"
+          echo "Invitation migration is present in the exact HeapCare.Api checkout."
 
       - name: Install .NET SDK for the shared observability projects
         uses: actions/setup-dotnet@v4
@@ -459,6 +468,7 @@ jobs:
               "KEYCLOAK_ADMIN_PASSWORD": token_hex(32),
               "POSTGRES_PASSWORD": token_hex(32),
               "PLATFORM_BOOTSTRAP_SECRET": token_hex(32),
+              "IDENTITY_PROVIDER_EXPOSE_LOCAL_INVITATION_SECRET": "true",
           }
           lines = path.read_text(encoding="utf-8").splitlines()
           for key, value in values.items():

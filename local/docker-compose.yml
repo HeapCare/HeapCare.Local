@@ -68,6 +68,7 @@ services:
       IdentityProvider__Keycloak__Realm: compilecare
       IdentityProvider__Keycloak__AdminUsername: ${KEYCLOAK_ADMIN:-admin}
       IdentityProvider__Keycloak__AdminPassword: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in local/.env}
+      IdentityProvider__ExposeLocalInvitationSecret: ${IDENTITY_PROVIDER_EXPOSE_LOCAL_INVITATION_SECRET:-false}
       Database__ApplyMigrationsOnStartup: "true"
       Cors__AllowedOrigins__0: http://localhost:8080
       OpenTelemetry__ServiceName: HeapCare.Api
