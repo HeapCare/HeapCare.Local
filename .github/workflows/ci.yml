@@ -376,9 +376,8 @@ jobs:
         with:
           repository: HeapCare/HeapCare.Api
           # HeapCare.Api M3 provider administration is merged; validate against main.
-          # Validate real Keycloak invitation redemption against HeapCare.Api PR #178.
-          # Restore to main after the API invitation PR is merged.
-          ref: feature/m3-tenant-invitations
+          # HeapCare.Api invitation API is merged; validate against main.
+          ref: main
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
