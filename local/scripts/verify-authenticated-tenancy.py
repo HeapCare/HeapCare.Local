@@ -1052,7 +1052,7 @@ def run() -> None:
         f"/api/v1/departments/{department_a_sibling}/wards",
         tokens["facility-viewer"],
         tenant_a,
-        404,
+        403,
         {"name": "CI Forbidden Assignment Ward After Revoke"},
     )
 
