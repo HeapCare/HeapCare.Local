@@ -1045,6 +1045,72 @@ def run() -> None:
     )
     if revoked_assignment.get("status") != "Revoked":
         raise AssertionError(f"Independent assignment was not retained as revoked history: {revoked_assignment!r}")
+
+    assignment_history = require_status(
+        "Read persisted before/after history for the independent assignment",
+        api.call(
+            "GET",
+            f"{assignment_path}/{assignment_id}/history?page=1&pageSize=10",
+            tokens["tenant-a-admin"],
+            tenant_a,
+        ),
+        200,
+    )
+    history_items = assignment_history.get("items", [])
+    if assignment_history.get("totalCount") != 3 or [
+        item.get("action") for item in history_items
+    ] != ["Created", "ScopesUpdated", "Revoked"]:
+        raise AssertionError(
+            f"Expected Created, ScopesUpdated and Revoked audit history: {assignment_history!r}"
+        )
+
+    created_history, scope_history, revoked_history = history_items
+    expected_department_a = [{
+        "scopeType": "Department",
+        "hospitalId": hospital_a,
+        "departmentId": department_a,
+    }]
+    expected_department_sibling = [{
+        "scopeType": "Department",
+        "hospitalId": hospital_a,
+        "departmentId": department_a_sibling,
+    }]
+    if (
+        created_history.get("previousState") is not None
+        or created_history.get("newState", {}).get("roleCode") != "FacilityManager"
+        or created_history.get("newState", {}).get("status") != "Active"
+        or created_history.get("newState", {}).get("scopes") != expected_department_a
+        or created_history.get("actorIssuer") != issuer
+        or created_history.get("actorSubject") != subjects["tenant-a-admin"]
+        or created_history.get("reason") != "Real Keycloak M2 independent role assignment acceptance"
+    ):
+        raise AssertionError(
+            f"Unexpected role assignment creation snapshot or actor: {created_history!r}"
+        )
+
+    if (
+        scope_history.get("previousState", {}).get("scopes") != expected_department_a
+        or scope_history.get("newState", {}).get("scopes") != expected_department_sibling
+        or scope_history.get("action") != "ScopesUpdated"
+        or scope_history.get("reason") != "Move FacilityManager assignment to the sibling Department"
+    ):
+        raise AssertionError(
+            f"Unexpected role assignment scope-change snapshots: {scope_history!r}"
+        )
+
+    if (
+        revoked_history.get("previousState", {}).get("status") != "Active"
+        or revoked_history.get("newState", {}).get("status") != "Revoked"
+        or revoked_history.get("newState", {}).get("scopes") != expected_department_sibling
+        or revoked_history.get("action") != "Revoked"
+        or revoked_history.get("reason") != "Real Keycloak M2 assignment revocation acceptance"
+        or revoked_history.get("actorIssuer") != issuer
+        or revoked_history.get("actorSubject") != subjects["tenant-a-admin"]
+    ):
+        raise AssertionError(
+            f"Unexpected role assignment revocation snapshots or actor: {revoked_history!r}"
+        )
+
     expect_api_status(
         "Revoked FacilityManager assignment no longer grants Department B write access",
         api,
@@ -1123,7 +1189,7 @@ def run() -> None:
 
     print(
         "Verified real-Keycloak independent assignments, same-assignment permission/scope enforcement, "
-        "legacy compatibility, scope update, revocation and expiry."
+        "legacy compatibility, scope update, revocation, expiry and append-only before/after assignment history."
     )
 
     department_b = create_department(
