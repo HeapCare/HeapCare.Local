@@ -873,6 +873,243 @@ def run() -> None:
         api, tokens["shared"], tenant_a, hospital_a,
         "CI Department A", f"DA-{suffix.upper()}"
     )
+    department_a_sibling = create_department(
+        api, tokens["shared"], tenant_a, hospital_a,
+        "CI Department A Sibling", f"DAS-{suffix.upper()}"
+    )
+
+    # Exercise M2 independent role assignments against real Keycloak-issued
+    # tokens and the same PostgreSQL-backed tenant used by the full-stack suite.
+    # The target starts as a tenant-wide FacilityViewer. Its extra
+    # FacilityManager assignment is deliberately restricted to one Department.
+    assignment_membership_id = role_memberships["FacilityViewer"]
+    assignment_path = f"/api/v1/tenant/memberships/{assignment_membership_id}/role-assignments"
+    created_assignment = require_status(
+        "Create independently scoped FacilityManager assignment",
+        api.call(
+            "POST",
+            assignment_path,
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "roleCode": "FacilityManager",
+                "scopes": [{"scopeType": "Department", "departmentId": department_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Real Keycloak M2 independent role assignment acceptance",
+            },
+        ),
+        201,
+    )
+    assignment_id = created_assignment.get("id")
+    if (
+        not assignment_id
+        or created_assignment.get("roleCode") != "FacilityManager"
+        or created_assignment.get("status") != "Active"
+        or created_assignment.get("scopes") != [
+            {"scopeType": "Department", "hospitalId": hospital_a, "departmentId": department_a}
+        ]
+    ):
+        raise AssertionError(
+            f"Independent role assignment creation returned an unexpected representation: {created_assignment!r}"
+        )
+
+    assignment_list = require_status(
+        "List independent role assignments for a membership",
+        api.call("GET", assignment_path, tokens["tenant-a-admin"], tenant_a),
+        200,
+    )
+    assignment_roles = {item.get("roleCode") for item in assignment_list if isinstance(item, dict)}
+    if not {"FacilityViewer", "FacilityManager"}.issubset(assignment_roles):
+        raise AssertionError(
+            f"The membership should expose both independent assignments: {assignment_list!r}"
+        )
+    viewer_assignment = next(item for item in assignment_list if item.get("roleCode") == "FacilityViewer")
+    manager_assignment = next(item for item in assignment_list if item.get("id") == assignment_id)
+    if viewer_assignment.get("scopes") != [{"scopeType": "Tenant", "hospitalId": None, "departmentId": None}]:
+        raise AssertionError(f"The original FacilityViewer assignment scope changed: {viewer_assignment!r}")
+    if manager_assignment.get("scopes") != [
+        {"scopeType": "Department", "hospitalId": hospital_a, "departmentId": department_a}
+    ]:
+        raise AssertionError(f"The FacilityManager assignment borrowed an unrelated scope: {manager_assignment!r}")
+
+    # The compatibility endpoint must not rewrite a role already represented
+    # by an independent assignment.
+    legacy_update = api.call(
+        "PUT",
+        f"/api/v1/tenant/memberships/{assignment_membership_id}",
+        tokens["tenant-a-admin"],
+        tenant_a,
+        {
+            "role": "FacilityManager",
+            "scopes": [{"scopeType": "Tenant"}],
+        },
+    )
+    require_status(
+        "Legacy membership update cannot overwrite an independent role assignment",
+        legacy_update,
+        409,
+    )
+
+    # Permission and scope must come from the same assignment: the broad
+    # FacilityViewer Tenant scope must not lend write permission to sibling
+    # departments when FacilityManager is assigned only to Department A.
+    ward_a = require_status(
+        "Department-scoped FacilityManager can create a ward in its Department",
+        api.call(
+            "POST",
+            f"/api/v1/departments/{department_a}/wards",
+            tokens["facility-viewer"],
+            tenant_a,
+            {"name": "CI Assignment Ward A"},
+        ),
+        201,
+    )
+    expect_api_status(
+        "Department-scoped FacilityManager cannot create a ward in a sibling Department",
+        api,
+        "POST",
+        f"/api/v1/departments/{department_a_sibling}/wards",
+        tokens["facility-viewer"],
+        tenant_a,
+        403,
+        {"name": "CI Forbidden Assignment Ward"},
+    )
+
+    updated_assignment = require_status(
+        "Update only the independent assignment's Department scope",
+        api.call(
+            "PUT",
+            f"{assignment_path}/{assignment_id}/scopes",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "scopes": [{"scopeType": "Department", "departmentId": department_a_sibling}],
+                "reason": "Move FacilityManager assignment to the sibling Department",
+            },
+        ),
+        200,
+    )
+    if updated_assignment.get("scopes") != [
+        {"scopeType": "Department", "hospitalId": hospital_a, "departmentId": department_a_sibling}
+    ]:
+        raise AssertionError(f"Assignment scope update returned an unexpected representation: {updated_assignment!r}")
+
+    expect_api_status(
+        "Updated assignment no longer grants Department A write access",
+        api,
+        "POST",
+        f"/api/v1/departments/{department_a}/wards",
+        tokens["facility-viewer"],
+        tenant_a,
+        403,
+        {"name": "CI Forbidden Assignment Ward After Scope Move"},
+    )
+    ward_sibling = require_status(
+        "Updated FacilityManager assignment grants Department B write access",
+        api.call(
+            "POST",
+            f"/api/v1/departments/{department_a_sibling}/wards",
+            tokens["facility-viewer"],
+            tenant_a,
+            {"name": "CI Assignment Ward B"},
+        ),
+        201,
+    )
+
+    revoked_assignment = require_status(
+        "Revoke one independent role assignment without deactivating membership",
+        api.call(
+            "POST",
+            f"{assignment_path}/{assignment_id}/revoke",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {"reason": "Real Keycloak M2 assignment revocation acceptance"},
+        ),
+        200,
+    )
+    if revoked_assignment.get("status") != "Revoked":
+        raise AssertionError(f"Independent assignment was not retained as revoked history: {revoked_assignment!r}")
+    expect_api_status(
+        "Revoked FacilityManager assignment no longer grants Department B write access",
+        api,
+        "POST",
+        f"/api/v1/departments/{department_a_sibling}/wards",
+        tokens["facility-viewer"],
+        tenant_a,
+        403,
+        {"name": "CI Forbidden Assignment Ward After Revoke"},
+    )
+
+    # Verify explicit expiry separately from revocation. The historical
+    # effective period is already past, so marking the assignment Expired is
+    # valid while it remains independent from the active membership.
+    now = datetime.now(timezone.utc)
+    expired_assignment = require_status(
+        "Create a time-bounded role assignment for expiry acceptance",
+        api.call(
+            "POST",
+            assignment_path,
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "roleCode": "ClinicalUser",
+                "scopes": [{"scopeType": "Department", "departmentId": department_a}],
+                "effectiveFromUtc": (now - timedelta(hours=2)).isoformat(),
+                "effectiveUntilUtc": (now - timedelta(hours=1)).isoformat(),
+                "reason": "Real Keycloak M2 assignment expiry acceptance",
+            },
+        ),
+        200,
+    )
+    expired_assignment_id = expired_assignment.get("id")
+    if not expired_assignment_id:
+        raise AssertionError(f"Expiry test assignment creation returned no ID: {expired_assignment!r}")
+    expired_result = require_status(
+        "Expire an assignment after its effective end",
+        api.call(
+            "POST",
+            f"{assignment_path}/{expired_assignment_id}/expire",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {"reason": "Real Keycloak M2 assignment expiry acceptance"},
+        ),
+        200,
+    )
+    if expired_result.get("status") != "Expired":
+        raise AssertionError(f"Independent role assignment was not retained as expired history: {expired_result!r}")
+
+    final_assignment_list = require_status(
+        "Verify role assignment history remains independent from membership lifecycle",
+        api.call("GET", assignment_path, tokens["tenant-a-admin"], tenant_a),
+        200,
+    )
+    if not any(item.get("status") == "Revoked" and item.get("id") == assignment_id for item in final_assignment_list):
+        raise AssertionError(f"Revoked assignment history is missing: {final_assignment_list!r}")
+    if not any(item.get("status") == "Expired" and item.get("id") == expired_assignment_id for item in final_assignment_list):
+        raise AssertionError(f"Expired assignment history is missing: {final_assignment_list!r}")
+    membership_contexts = require_status(
+        "Verify FacilityViewer membership remains active after independent assignment lifecycle",
+        api.call("GET", "/api/v1/me/tenant-contexts?page=1&pageSize=50", tokens["facility-viewer"]),
+        200,
+    )
+    facility_viewer_context = next(
+        (item for item in membership_contexts.get("items", []) if item.get("tenantId") == tenant_a),
+        None,
+    )
+    if (
+        facility_viewer_context is None
+        or facility_viewer_context.get("role") != "FacilityViewer"
+        or facility_viewer_context.get("permissions") != ["facility.read"]
+    ):
+        raise AssertionError(
+            f"Revoking/expiring independent assignments changed the legacy membership access: {membership_contexts!r}"
+        )
+
+    print(
+        "Verified real-Keycloak independent assignments, same-assignment permission/scope enforcement, "
+        "legacy compatibility, scope update, revocation and expiry."
+    )
 
     department_b = create_department(
         api, tokens["tenant-b-admin"], tenant_b, hospital_b,
