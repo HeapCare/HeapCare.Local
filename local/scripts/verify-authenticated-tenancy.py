@@ -467,7 +467,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "custom-role-user", "delegated-admin")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "custom-role-user", "delegated-admin", "identity-lifecycle")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -496,6 +496,118 @@ def run() -> None:
     )
     if operator_status.get("isPlatformOperator") is not True:
         raise AssertionError("The real Keycloak identity was not persisted as a platform operator.")
+
+    # Provider-wide identity lifecycle is PlatformOperator-only and remains
+    # independent from TenantMembership state.
+    provider_capabilities = require_status(
+        "Read local Keycloak identity provider capabilities",
+        api.call("GET", "/api/v1/platform/identity-provider/capabilities", tokens["platform"]),
+        200,
+    )
+    if (
+        provider_capabilities.get("provider") != "Keycloak"
+        or provider_capabilities.get("isConfigured") is not True
+        or provider_capabilities.get("canReadIdentityStatus") is not True
+        or provider_capabilities.get("canEnableDisableIdentity") is not True
+        or provider_capabilities.get("canRevokeSessions") is not True
+        or provider_capabilities.get("canInitiatePasswordRecovery") is not False
+        or provider_capabilities.get("canSendInvitations") is not False
+    ):
+        raise AssertionError(f"Unexpected local Keycloak provider capabilities: {provider_capabilities!r}")
+
+    provider_identity = {"issuer": issuer, "subject": subjects["identity-lifecycle"]}
+    provider_status_before = require_status(
+        "Read provider identity status",
+        api.call(
+            "POST",
+            "/api/v1/platform/identity-provider/identities/status",
+            tokens["platform"],
+            payload=provider_identity,
+        ),
+        200,
+    )
+    if provider_status_before.get("outcome") != "Succeeded" or provider_status_before.get("value", {}).get("isEnabled") is not True:
+        raise AssertionError(f"New Keycloak identity should be enabled: {provider_status_before!r}")
+
+    provider_disabled = require_status(
+        "Disable a provider identity without changing tenant memberships",
+        api.call(
+            "POST",
+            "/api/v1/platform/identity-provider/identities/disable",
+            tokens["platform"],
+            payload=provider_identity,
+        ),
+        200,
+    )
+    if provider_disabled.get("outcome") != "Succeeded":
+        raise AssertionError(f"Keycloak provider disable was not confirmed: {provider_disabled!r}")
+    provider_status_disabled = require_status(
+        "Verify Keycloak provider identity is disabled",
+        api.call(
+            "POST",
+            "/api/v1/platform/identity-provider/identities/status",
+            tokens["platform"],
+            payload=provider_identity,
+        ),
+        200,
+    )
+    if provider_status_disabled.get("value", {}).get("isEnabled") is not False:
+        raise AssertionError(f"Keycloak provider identity remained enabled: {provider_status_disabled!r}")
+
+    provider_enabled = require_status(
+        "Re-enable a provider identity",
+        api.call(
+            "POST",
+            "/api/v1/platform/identity-provider/identities/enable",
+            tokens["platform"],
+            payload=provider_identity,
+        ),
+        200,
+    )
+    if provider_enabled.get("outcome") != "Succeeded":
+        raise AssertionError(f"Keycloak provider enable was not confirmed: {provider_enabled!r}")
+
+    provider_session_revocation = require_status(
+        "Revoke Keycloak provider sessions",
+        api.call(
+            "POST",
+            "/api/v1/platform/identity-provider/identities/revoke-sessions",
+            tokens["platform"],
+            payload=provider_identity,
+        ),
+        200,
+    )
+    if (
+        provider_session_revocation.get("outcome") != "Succeeded"
+        or "may remain valid until expiry" not in provider_session_revocation.get("value", {}).get("description", "")
+    ):
+        raise AssertionError(f"Keycloak session revocation result was not accurately reported: {provider_session_revocation!r}")
+
+    recovery_status, recovery_body, _ = api.call(
+        "POST",
+        "/api/v1/platform/identity-provider/identities/password-recovery",
+        tokens["platform"],
+        payload=provider_identity,
+    )
+    if recovery_status != 501 or recovery_body.get("outcome") != "Unsupported":
+        raise AssertionError(
+            f"Password recovery without local SMTP must be explicitly unsupported: {(recovery_status, recovery_body)!r}"
+        )
+
+    expect_api_status(
+        "Tenant administrator cannot operate on a provider identity across tenants",
+        api,
+        "GET",
+        "/api/v1/platform/identity-provider/capabilities",
+        tokens["tenant-a-admin"],
+        None,
+        403,
+    )
+
+    print(
+        "Verified PlatformOperator-only Keycloak status, disable/enable, session logout, "
+        "explicit unsupported password recovery and separation from tenant membership lifecycle."
+    )
 
     tenant_a = create_tenant(api, tokens["platform"], "CI Tenant A", f"ci-a-{suffix}")
     tenant_b = create_tenant(api, tokens["platform"], "CI Tenant B", f"ci-b-{suffix}")
