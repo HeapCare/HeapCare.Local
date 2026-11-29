@@ -375,8 +375,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Api
-          # M2 role-assignment lifecycle is merged; validate Local against main.
-          ref: main
+          # Validate local Keycloak provider administration against its M3 API PR.
+          ref: feature/m3-tenant-invitations-provider-lifecycle
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
