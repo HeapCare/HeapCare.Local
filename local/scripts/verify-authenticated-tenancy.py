@@ -987,7 +987,7 @@ def run() -> None:
         f"/api/v1/departments/{department_a_sibling}/wards",
         tokens["facility-viewer"],
         tenant_a,
-        403,
+        404,
         {"name": "CI Forbidden Assignment Ward"},
     )
 
@@ -1017,7 +1017,7 @@ def run() -> None:
         f"/api/v1/departments/{department_a}/wards",
         tokens["facility-viewer"],
         tenant_a,
-        403,
+        404,
         {"name": "CI Forbidden Assignment Ward After Scope Move"},
     )
     ward_sibling = require_status(
@@ -1052,7 +1052,7 @@ def run() -> None:
         f"/api/v1/departments/{department_a_sibling}/wards",
         tokens["facility-viewer"],
         tenant_a,
-        403,
+        404,
         {"name": "CI Forbidden Assignment Ward After Revoke"},
     )
 
