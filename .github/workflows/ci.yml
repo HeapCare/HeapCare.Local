@@ -375,8 +375,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Api
-          # Validate local Keycloak provider administration against its M3 API PR.
-          ref: feature/m3-tenant-invitations-provider-lifecycle
+          # HeapCare.Api M3 provider administration is merged; validate against main.
+          ref: main
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
