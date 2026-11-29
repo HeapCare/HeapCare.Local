@@ -375,14 +375,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Api
-          # Validate the M2 real-Keycloak acceptance against the open API PR head.
-          # Restore this to main after HeapCare.Api PR #175 is merged.
-          ref: feature/m2-independent-role-assignment-lifecycle
+          # M2 role-assignment lifecycle is merged; validate Local against main.
+          ref: main
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Web
+          # M2 role-assignment UI is merged; validate Local against main.
           ref: main
           path: HeapCare.Web
 
