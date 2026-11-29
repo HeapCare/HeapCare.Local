@@ -467,7 +467,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "custom-role-user", "delegated-admin", "identity-lifecycle")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -988,6 +988,190 @@ def run() -> None:
     department_a_sibling = create_department(
         api, tokens["shared"], tenant_a, hospital_a,
         "CI Department A Sibling", f"DAS-{suffix.upper()}"
+    )
+
+    # Exercise M3 tenant invitations using a real Keycloak-issued access token.
+    invitee_claims = decode_jwt_payload(tokens["invitation-user"])
+    invitation_email = invitee_claims.get("email")
+    if not invitation_email or invitee_claims.get("email_verified") is not True:
+        raise AssertionError(
+            f"The synthetic invitation identity must have one verified email claim: {invitee_claims!r}"
+        )
+
+    invitation = require_status(
+        "Create a Development-only tenant invitation with two independent role scopes",
+        api.call(
+            "POST",
+            "/api/v1/tenant/invitations",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "invitedEmail": invitation_email,
+                "roleAssignments": [
+                    {
+                        "roleCode": "FacilityViewer",
+                        "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+                        "effectiveFromUtc": None,
+                        "effectiveUntilUtc": None,
+                    },
+                    {
+                        "roleCode": "FacilityManager",
+                        "scopes": [{"scopeType": "Department", "departmentId": department_a}],
+                        "effectiveFromUtc": None,
+                        "effectiveUntilUtc": None,
+                    },
+                ],
+                "expiresAtUtc": None,
+                "reason": "Real Keycloak M3 multi-role invitation acceptance",
+                "idempotencyKey": f"ci-invitation-{suffix}",
+            },
+        ),
+        201,
+    )
+    invitation_id = invitation.get("id")
+    invitation_secret = invitation.get("localSecret")
+    if (
+        not invitation_id
+        or invitation.get("status") != "Pending"
+        or invitation.get("deliveryStatus") != "DevelopmentHandOff"
+        or not invitation_secret
+        or len(invitation_secret) < 40
+        or "secretHash" in invitation
+        or len(invitation.get("roleAssignments", [])) != 2
+    ):
+        raise AssertionError(
+            f"Local invitation hand-off returned an unexpected safe representation: {invitation!r}"
+        )
+
+    # A verified email that does not match the invitation must not consume
+    # its secret. The same user can then accept with the correct email.
+    expect_api_status(
+        "A different verified Keycloak email cannot accept the invitation",
+        api,
+        "POST",
+        "/api/v1/invitations/accept",
+        tokens["facility-viewer"],
+        None,
+        403,
+        {"secret": invitation_secret},
+    )
+
+    accepted_invitation = require_status(
+        "Accept the tenant invitation with the exact verified Keycloak email and subject",
+        api.call(
+            "POST",
+            "/api/v1/invitations/accept",
+            tokens["invitation-user"],
+            payload={"secret": invitation_secret},
+        ),
+        201,
+    )
+    if (
+        accepted_invitation.get("invitationId") != invitation_id
+        or accepted_invitation.get("tenantId") != tenant_a
+        or accepted_invitation.get("membershipCreated") is not True
+        or set(accepted_invitation.get("assignedRoles", [])) != {"FacilityViewer", "FacilityManager"}
+    ):
+        raise AssertionError(
+            f"Invitation acceptance did not create the requested independent roles: {accepted_invitation!r}"
+        )
+
+    # Reuse is a conflict. A mismatch attempt above did not use the one-time
+    # secret; only this first valid acceptance changes the invitation status.
+    expect_api_status(
+        "An accepted invitation secret cannot be reused",
+        api,
+        "POST",
+        "/api/v1/invitations/accept",
+        tokens["invitation-user"],
+        None,
+        409,
+        {"secret": invitation_secret},
+    )
+
+    invitee_contexts = require_status(
+        "Read the invited user's tenant context",
+        api.call("GET", "/api/v1/me/tenant-contexts?page=1&pageSize=50", tokens["invitation-user"]),
+        200,
+    )
+    invitee_context = next(
+        (item for item in invitee_contexts.get("items", []) if item.get("tenantId") == tenant_a),
+        None,
+    )
+    if invitee_context is None:
+        raise AssertionError(f"The invited identity has no active Tenant A context: {invitee_contexts!r}")
+
+    expect_api_status(
+        "The invited FacilityViewer assignment grants Hospital A reads",
+        api, "GET", "/api/v1/hospitals", tokens["invitation-user"], tenant_a, 200
+    )
+    expect_api_status(
+        "The invited FacilityManager assignment grants writes in Department A",
+        api,
+        "POST",
+        f"/api/v1/departments/{department_a}/wards",
+        tokens["invitation-user"],
+        tenant_a,
+        201,
+        {"name": "CI Invitation Department Ward"},
+    )
+    expect_api_status(
+        "The FacilityViewer Hospital scope cannot lend FacilityManager writes to a sibling Department",
+        api,
+        "POST",
+        f"/api/v1/departments/{department_a_sibling}/wards",
+        tokens["invitation-user"],
+        tenant_a,
+        403,
+        {"name": "CI Forbidden Invitation Sibling Ward"},
+    )
+    expect_api_status(
+        "Invitation-derived roles do not grant patient registration",
+        api,
+        "POST",
+        f"/api/v1/hospitals/{hospital_a}/patients",
+        tokens["invitation-user"],
+        tenant_a,
+        403,
+        {
+            "givenName": "CI",
+            "middleName": None,
+            "familyName": "InvitationBoundary",
+            "dateOfBirth": "1990-01-02",
+        },
+    )
+
+    accepted_assignment_list = require_status(
+        "Read invitation-created role assignments from tenant administration",
+        api.call(
+            "GET",
+            f"/api/v1/tenant/memberships/{accepted_invitation['membershipId']}/role-assignments",
+            tokens["tenant-a-admin"],
+            tenant_a,
+        ),
+        200,
+    )
+    accepted_role_codes = {item.get("roleCode") for item in accepted_assignment_list}
+    if not {"FacilityViewer", "FacilityManager"}.issubset(accepted_role_codes):
+        raise AssertionError(
+            f"The accepted membership is missing an independently requested role: {accepted_assignment_list!r}"
+        )
+
+    invitation_list = require_status(
+        "Read the invitation's accepted lifecycle state",
+        api.call("GET", "/api/v1/tenant/invitations?page=1&pageSize=50", tokens["tenant-a-admin"], tenant_a),
+        200,
+    )
+    accepted_record = next(
+        (item for item in invitation_list.get("items", []) if item.get("id") == invitation_id),
+        None,
+    )
+    if accepted_record is None or accepted_record.get("status") != "Accepted":
+        raise AssertionError(f"The invitation is not retained as accepted: {invitation_list!r}")
+
+    print(
+        "Verified real-Keycloak invitation hand-off, verified-email/subject binding, single-use acceptance, "
+        "two independent roles, same-assignment Department write scope, patient denial and accepted audit lifecycle."
     )
 
     # Exercise M2 independent role assignments against real Keycloak-issued
