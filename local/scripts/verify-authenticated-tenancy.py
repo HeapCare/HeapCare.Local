@@ -1060,7 +1060,7 @@ def run() -> None:
                 "reason": "Real Keycloak M2 assignment expiry acceptance",
             },
         ),
-        200,
+        201,
     )
     expired_assignment_id = expired_assignment.get("id")
     if not expired_assignment_id:
