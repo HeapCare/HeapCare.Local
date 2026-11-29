@@ -185,10 +185,20 @@ def create_ci_client(admin: KeycloakAdmin) -> str:
         (scope for scope in scopes if scope.get("name") == "basic"),
         None,
     )
+    profile_scope = next(
+        (scope for scope in scopes if scope.get("name") == "profile"),
+        None,
+    )
+    email_scope = next(
+        (scope for scope in scopes if scope.get("name") == "email"),
+        None,
+    )
     if audience_scope is None:
         raise RuntimeError("The HeapCare API audience client scope is missing.")
     if basic_scope is None:
         raise RuntimeError("The Keycloak basic client scope is missing; access tokens require its Subject (sub) mapper.")
+    if profile_scope is None or email_scope is None:
+        raise RuntimeError("Keycloak profile and email scopes are required for verified invitation acceptance.")
 
     basic_mappers = require_status(
         "Read Keycloak basic scope protocol mappers",
@@ -204,6 +214,28 @@ def create_ci_client(admin: KeycloakAdmin) -> str:
         for mapper in basic_mappers
     ):
         raise RuntimeError("The Keycloak basic scope is missing its access-token Subject (sub) mapper.")
+
+    for label, scope, expected_claim in (
+        ("email", email_scope, "email"),
+        ("email_verified", email_scope, "email_verified"),
+        ("given_name", profile_scope, "given_name"),
+    ):
+        mappers = require_status(
+            f"Read Keycloak {label} scope protocol mappers",
+            admin.call(
+                "GET",
+                f"/admin/realms/{REALM}/client-scopes/{scope['id']}/protocol-mappers/models",
+            ),
+            200,
+        )
+        if not any(
+            mapper.get("config", {}).get("claim.name") == expected_claim
+            and mapper.get("config", {}).get("access.token.claim") == "true"
+            for mapper in mappers
+        ):
+            raise RuntimeError(
+                f"The Keycloak {label} mapper must emit its claim into access tokens."
+            )
 
     status, body, _ = admin.call(
         "POST",
@@ -239,6 +271,8 @@ def create_ci_client(admin: KeycloakAdmin) -> str:
 
     for label, scope in (
         ("basic subject", basic_scope),
+        ("profile claims", profile_scope),
+        ("verified email claims", email_scope),
         ("API audience", audience_scope),
     ):
         require_status(
