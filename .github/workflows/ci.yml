@@ -375,12 +375,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Api
+          # M2 role-assignment lifecycle is merged; validate Local against main.
           ref: main
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Web
+          # M2 role-assignment UI is merged; validate Local against main.
           ref: main
           path: HeapCare.Web
 
