@@ -946,8 +946,23 @@ def run() -> None:
         },
     )
     require_status(
-        "Legacy membership update cannot overwrite an independent role assignment",
+        "Legacy role-change adapter cannot overwrite an independent role assignment",
         legacy_update,
+        409,
+    )
+    legacy_scope_update = api.call(
+        "PUT",
+        f"/api/v1/tenant/memberships/{assignment_membership_id}",
+        tokens["tenant-a-admin"],
+        tenant_a,
+        {
+            "role": "FacilityViewer",
+            "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+        },
+    )
+    require_status(
+        "Legacy scope-only update cannot rewrite one assignment when the membership has multiple roles",
+        legacy_scope_update,
         409,
     )
 
