@@ -1150,13 +1150,13 @@ def run() -> None:
         {"name": "CI Invitation Department Ward"},
     )
     expect_api_status(
-        "The FacilityViewer Hospital scope cannot lend FacilityManager writes to a sibling Department",
+        "A FacilityManager assignment cannot write outside its own Department (non-disclosing 404)",
         api,
         "POST",
         f"/api/v1/departments/{department_a_sibling}/wards",
         tokens["invitation-user"],
         tenant_a,
-        403,
+        404,
         {"name": "CI Forbidden Invitation Sibling Ward"},
     )
     expect_api_status(
