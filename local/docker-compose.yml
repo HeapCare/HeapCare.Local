@@ -63,6 +63,11 @@ services:
       Authentication__Audience: ${OIDC_AUDIENCE:-compilecare-api}
       Authentication__RequireHttpsMetadata: ${OIDC_REQUIRE_HTTPS_METADATA:-false}
       PlatformBootstrap__Secret: ${PLATFORM_BOOTSTRAP_SECRET:-}
+      IdentityProvider__Keycloak__Enabled: "true"
+      IdentityProvider__Keycloak__BaseUrl: http://keycloak:8082
+      IdentityProvider__Keycloak__Realm: compilecare
+      IdentityProvider__Keycloak__AdminUsername: ${KEYCLOAK_ADMIN:-admin}
+      IdentityProvider__Keycloak__AdminPassword: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in local/.env}
       Database__ApplyMigrationsOnStartup: "true"
       Cors__AllowedOrigins__0: http://localhost:8080
       OpenTelemetry__ServiceName: HeapCare.Api
