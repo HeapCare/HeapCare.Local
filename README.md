@@ -137,6 +137,16 @@ Local full-stack run [#46388513271](https://github.com/HeapCare/HeapCare.Local/a
 
 This accepts the synthetic Local authenticated keyboard and People & Access workflows on the exact SHAs above. It does not certify native assistive technology, full WCAG 2.2 AA, hospital pilot readiness, production disaster recovery or clinical safety. Manual Windows/macOS/Ubuntu, Edge/Safari, NVDA/JAWS/VoiceOver and contrast/zoom/reflow review remain open under Doc #201.
 
+## Appointment date-range search — integrated acceptance pending
+
+HeapCare API PR #181 is merged as f9a470d808d76258d688264f9a78130a9e838fb1 and Web PR #147 as 2c59e6ba5831cc71b537970203a8d6727dadef11. API listing now accepts the legacy date= form or an inclusive fromDate/toDate range capped at 31 local calendar days, with an optional provider ID filter. The same appointment.read permission and tenant/hospital/department scope are retained; no patient name, MRN or clinical data is added. Web #147 adds the date-range/provider controls and per-session local timezone display. Web PR #148 (merged as 8176785c182007f65d23e0fca9965b8c8be8c45a) updates the real-Keycloak PatientRegistrar journey to use the new From/To controls and asserts the authenticated GET contains the exact fromDate and toDate values.
+
+The paired acceptance plan is [Appointment date-range search — 2026-11-30](qa/appointment-date-range-acceptance-2026-11-30.md). A Local full-stack PR is being used to rerun the nine-service Compose stack against the merged API/Web mains, real Keycloak identities, PostgreSQL and the authenticated Chromium/Firefox/WebKit browser suites. Do not mark integrated acceptance complete until both Local jobs pass and this record contains the exact checked-out SHAs and run URL.
+
+The isolated API integration suite already verifies two-day appointment results, provider filtering, timezone metadata, legacy single-date compatibility, reversed/overlong range rejection and unchanged department isolation. API Release build/test, PostgreSQL Docker integration (292 tests) and migration rehearsal passed. Web unit tests, TypeScript/Vite build, Chromium E2E, Firefox/WebKit accessibility smoke, real-OIDC suite discovery and Docker/CSP smoke passed on PR #147 and #148.
+
+This is appointment-list operational search only. Patient-name/MRN search and patient-wise ledger remain approval-gated by HeapCare.Doc #254. No new patient identity fields, permission grants, clinical privileges or IPD access are included.
+
 ## Cross-repository full-stack verification
 
 The pull-request workflow's Full nine-service Docker stack and API telemetry verification job checks the current main branches of HeapCare.Api, HeapCare.Web and HeapCare.Observability against this local Compose topology. It starts the nine-service stack with ephemeral credentials, validates infrastructure/observability, exercises real Keycloak-issued identities and persisted multi-tenant authorization, and runs the real OIDC Authorization Code + PKCE browser suite. See [the 2026-11-27 verification plan](qa/full-stack-verification-2026-11-27.md) for the scope and acceptance boundary.
