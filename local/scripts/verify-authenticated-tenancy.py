@@ -651,6 +651,106 @@ def run() -> None:
     set_tenant_active(api, tokens["platform"], tenant_a)
     set_tenant_active(api, tokens["platform"], tenant_b)
 
+    # Provider account state must not silently rewrite an existing tenant
+    # membership or its independently scoped role assignments.
+    lifecycle_membership_id = create_membership(
+        api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["identity-lifecycle"], "FacilityViewer"
+    )
+    provider_disabled_with_membership = require_status(
+        "Disable provider identity after tenant membership exists",
+        api.call(
+            "POST",
+            "/api/v1/platform/identity-provider/identities/disable",
+            tokens["platform"],
+            payload={"issuer": issuer, "subject": subjects["identity-lifecycle"]},
+        ),
+        200,
+    )
+    if provider_disabled_with_membership.get("outcome") != "Succeeded":
+        raise AssertionError(
+            f"Provider disable was not confirmed for an existing tenant member: {provider_disabled_with_membership!r}"
+        )
+    memberships_after_provider_disable = require_status(
+        "Verify provider disable preserves tenant membership",
+        api.call(
+            "GET",
+            "/api/v1/tenant/memberships?page=1&pageSize=100",
+            tokens["tenant-a-admin"],
+            tenant_a,
+        ),
+        200,
+    )
+    preserved_memberships = [
+        value for value in memberships_after_provider_disable.get("items", [])
+        if value.get("id") == lifecycle_membership_id
+    ]
+    if (
+        len(preserved_memberships) != 1
+        or preserved_memberships[0].get("issuer") != issuer
+        or preserved_memberships[0].get("subject") != subjects["identity-lifecycle"]
+        or preserved_memberships[0].get("isActive") is not True
+    ):
+        raise AssertionError(
+            "Disabling a Keycloak identity must not deactivate or delete its tenant membership: "
+            f"{preserved_memberships!r}"
+        )
+    preserved_assignments = require_status(
+        "Verify provider disable preserves assigned tenant roles",
+        api.call(
+            "GET",
+            f"/api/v1/tenant/memberships/{lifecycle_membership_id}/role-assignments",
+            tokens["tenant-a-admin"],
+            tenant_a,
+        ),
+        200,
+    )
+    if (
+        len(preserved_assignments) != 1
+        or preserved_assignments[0].get("roleCode") != "FacilityViewer"
+        or preserved_assignments[0].get("status") != "Active"
+    ):
+        raise AssertionError(
+            "Disabling a Keycloak identity must not revoke its independently assigned tenant role: "
+            f"{preserved_assignments!r}"
+        )
+    provider_enabled_with_membership = require_status(
+        "Re-enable provider identity without recreating tenant access",
+        api.call(
+            "POST",
+            "/api/v1/platform/identity-provider/identities/enable",
+            tokens["platform"],
+            payload={"issuer": issuer, "subject": subjects["identity-lifecycle"]},
+        ),
+        200,
+    )
+    if provider_enabled_with_membership.get("outcome") != "Succeeded":
+        raise AssertionError(
+            f"Provider enable was not confirmed for an existing tenant member: {provider_enabled_with_membership!r}"
+        )
+    reauthenticated_token, reauthenticated_subject = user_access_token(
+        usernames["identity-lifecycle"], password, issuer
+    )
+    if reauthenticated_subject != subjects["identity-lifecycle"]:
+        raise AssertionError("Re-enabled provider identity resolved to a different OIDC subject.")
+    restored_contexts = require_status(
+        "Verify re-enabled identity retains its tenant context",
+        api.call(
+            "GET",
+            "/api/v1/me/tenant-contexts?page=1&pageSize=50",
+            reauthenticated_token,
+        ),
+        200,
+    )
+    restored_items = [
+        value for value in restored_contexts.get("items", [])
+        if value.get("tenantId") == tenant_a
+    ]
+    if len(restored_items) != 1 or restored_items[0].get("role") != "FacilityViewer":
+        raise AssertionError(
+            "Re-enabling the provider identity must restore authentication to the existing membership, not recreate it: "
+            f"{restored_contexts!r}"
+        )
+
     # One validated Keycloak principal can hold a separate global platform
     # operator record and an explicitly provisioned tenant membership.
     # Platform status itself must not create tenant access.
