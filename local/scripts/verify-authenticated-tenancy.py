@@ -3215,6 +3215,7 @@ def run() -> None:
                 "hospitalAId": hospital_a,
                 "hospitalBId": hospital_b,
                 "departmentAId": department_a,
+                "facilityViewerMembershipId": role_memberships["FacilityViewer"],
                 "queueEntryId": queue_entry_id,
                 "queueTokenNumber": in_progress_queue_entry.get("tokenNumber"),
                 "queueDateLocal": in_progress_queue_entry.get("queueDateLocal"),
