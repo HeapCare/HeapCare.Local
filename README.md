@@ -127,6 +127,12 @@ The Web container now enforces CSP. The local Compose configuration explicitly a
 If you override `OIDC_AUTHORITY` or the Web API URL for a different local topology, also set `CSP_CONNECT_SRC` and `CSP_FRAME_SRC` in ignored `local/.env` to the corresponding bare origins (scheme, host and optional port only). Do not copy the local HTTP exception into production. Production Web containers must use HTTPS origins and must not set `ALLOW_INSECURE_CSP_ORIGINS`.
 
 
+## Latest authenticated keyboard acceptance
+
+HeapCare.Web PR #134 is merged and adds real-Keycloak keyboard journeys for the PatientRegistrar cashier receipt print, FacilityViewer read-only controls, FacilityManager write-without-delete controls, ClinicalUser identity confirmation and PlatformOperator provisioning-tenant closure. The Local full-stack workflow runs the real OIDC PKCE suite against the isolated nine-service stack and runs the separate six-role authenticated accessibility baseline on Firefox and WebKit.
+
+The paired acceptance plan and evidence record are in [Phase 5 keyboard and role workflow acceptance — 2026-11-30](qa/phase5-keyboard-role-workflow-acceptance-2026-11-30.md). The Local PR workflow must pass both the tooling/observability job and the full-stack job before this increment is accepted. Web CI alone only compiles and discovers the real-OIDC suite; it does not execute the suite against Keycloak or PostgreSQL.
+
 ## Cross-repository full-stack verification
 
 The pull-request workflow's Full nine-service Docker stack and API telemetry verification job checks the current main branches of HeapCare.Api, HeapCare.Web and HeapCare.Observability against this local Compose topology. It starts the nine-service stack with ephemeral credentials, validates infrastructure/observability, exercises real Keycloak-issued identities and persisted multi-tenant authorization, and runs the real OIDC Authorization Code + PKCE browser suite. See [the 2026-11-27 verification plan](qa/full-stack-verification-2026-11-27.md) for the scope and acceptance boundary.
