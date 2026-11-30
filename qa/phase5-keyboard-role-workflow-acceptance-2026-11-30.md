@@ -119,8 +119,12 @@ The Local workflow's real-OIDC browser step is the authoritative integrated exec
 - CI diagnostics ran and the isolated nine-service stack, Keycloak/PostgreSQL volumes, network and temporary secret were removed successfully.
 - Web PR #142 is open and captures the post-create GET response; it asserts HTTP 200, both the new role code and exact Department scope/reason before checking the DOM. This distinguishes API visibility from UI rendering without changing product authorization.
 
-**Eighth replay — after Web PR #142 diagnostics — pending**
+**Eighth replay — Web PR #142 diagnostic GET assertion merged — pending**
 
-After PR #142 passes Web CI and its findings are resolved, rerun Local against current Web main. Require the corrected role-assignment create/list/render/revoke flow, real-OIDC paid invoice/receipt print, both Local jobs, Chromium PKCE, Firefox/WebKit six-role baseline, PostgreSQL backup/restore and full cleanup. Record exact cross-repository checkout SHAs and test counts.
+- Web PR #142 merged as `bac5b0f42570fbee93b8ec55f340c4024e669fb5` after exact-head CI passed all Web unit/build, Chromium E2E, OIDC suite-discovery, Firefox/WebKit, Docker/CSP and cleanup gates.
+- It captures the GET that the People & Access component performs after the role-assignment POST and asserts HTTP 200, FacilityManager role code, Active status, exact Department scope and reason before verifying the rendered DOM. This distinguishes server-side list visibility from UI rendering without changing runtime code or permission rules.
+- The current Local #60 branch also contains the exact `facilityViewerMembershipId` fixture and the full cross-repository checkout SHA history. The previous Local [#46386145062](https://github.com/HeapCare/HeapCare.Local/actions/runs/46386145062) failed after POST 201 because the refreshed UI list did not show the new assignment; its infrastructure/identity/39-table restore and cleanup passed.
+
+A fresh Local full-stack run against Web main including #137–#142 must now prove the assignment GET payload and DOM row, then complete role revoke, real-OIDC paid invoice/receipt print, both Local jobs, Chromium PKCE, Firefox/WebKit six-role baseline, PostgreSQL backup/restore and full cleanup. Record exact cross-repository checkout SHAs and test counts.
 
 **Acceptance boundary:** This proves synthetic integrated flows against the current local stack. It does not certify native assistive technology, full WCAG 2.2 AA, hospital pilot readiness, production disaster recovery or clinical safety. Manual Windows/macOS/Ubuntu, Edge/Safari, NVDA/JAWS/VoiceOver and contrast/zoom/reflow review remain open under Doc #201.
