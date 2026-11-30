@@ -40,8 +40,25 @@ The API PR tests separately cover the 31-day bound, invalid range, provider filt
 
 ## Evidence record
 
-Status at PR creation: awaiting Local run. The workflow must test the merged API/Web main revisions and this exact Local PR head. Record both Local job results, the Actions run URL, exact Local/API/Web/Observability checkout SHAs, browser test counts, logical restore table/row counts and cleanup outcome before merging this acceptance PR.
+**Passed — Local run [#46403782266](https://github.com/HeapCare/HeapCare.Local/actions/runs/46403782266), 2026-11-30. Both jobs succeeded:** Local tooling validation (13/13 steps) and the full nine-service Docker/API telemetry workflow (all 25 steps, including teardown).
 
+Exact repository revisions checked out by the full-stack job:
+- Local merge ref: 2f7982111cb7690c9e8190adeb76644593f62e88 (PR #61 head 6eaa25da8d1a32dc6369342bf23f316322262d8f; base a5c6b8081087079fafc0f9d4b5aee9d363cad3cf).
+- API: f9a470d808d76258d688264f9a78130a9e838fb1.
+- Web: 8176785c182007f65d23e0fca9965b8c8be8c45a.
+- Observability: 84bc2ec84de9a1378ac376491d6f6e38dfdcabb6.
+
+**Observed results**
+- Nine-service Compose stack: all dependencies and applications reached readiness.
+- Observability: API request traces reached Jaeger with a PostgreSQL/Npgsql span; ASP.NET Core request metrics reached the Collector pipeline.
+- Real Keycloak identities: issuer/audience validation and persisted tenant/membership workflows passed.
+- PostgreSQL logical backup and isolated restore: **39 application tables restored with matching row counts**.
+- Chromium real-Keycloak Authorization Code + PKCE: **15 passed**. The PatientRegistrar keyboard journey selected a Department, filled From/To local dates, asserted the actual authenticated GET had the expected fromDate and toDate query values, located the synthetic booked appointment without exposing patient identity, and completed the existing keyboard cancellation workflow.
+- Firefox authenticated six-role accessibility baseline: **6 passed**.
+- WebKit authenticated six-role accessibility baseline: **6 passed**.
+- Cleanup: isolated containers, network, volumes and CI-only secrets were removed successfully. No failure diagnostics were required.
+
+The API unit/integration and migration checks were independently green on API #181 (292 PostgreSQL-backed integration tests in Docker Verification). Web #147/#148 unit tests, production build, Chromium E2E, real-OIDC suite discovery, Firefox/WebKit smoke and Docker/CSP smoke were green before merge.
 Expected merged main revisions at PR creation:
 - Local: a5c6b8081087079fafc0f9d4b5aee9d363cad3cf
 - API: f9a470d808d76258d688264f9a78130a9e838fb1
