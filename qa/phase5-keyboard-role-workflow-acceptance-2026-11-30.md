@@ -6,10 +6,10 @@ Run the latest HeapCare.Web authenticated keyboard workflow changes against the 
 
 ## Exact Web change under test
 
-- Web PR #134 merged as `17e6283b5ba5a165967d02d2cb2963b9d7ce4e61`.
-- Real-OIDC Playwright file: `e2e-real/real-keycloak-pkce.spec.ts`.
-- Web CI validated unit tests, production build, Chromium E2E, real-OIDC suite discovery, Firefox/WebKit accessibility smoke, Docker build/smoke and cleanup.
-- The Local full-stack workflow must check out Web `main` and record the exact checked-out SHA. Do not infer that SHA from this document.
+- Web PR #134 merged as `17e6283b5ba5a165967d02d2cb2963b9d7ce4e61`; PR #135 merged as `c1d4fa77bd1f7a2ae954ce1f96ba5940d5255b8a`.
+- Real-OIDC Playwright files: `e2e-real/real-keycloak-pkce.spec.ts` and `e2e-real/real-keycloak-authenticated-accessibility.spec.ts`.
+- PR #134 adds keyboard cashier/PlatformOperator/PatientRegistrar/ClinicalUser/facility-role journeys. PR #135 adds keyboard HospitalAdmin invitation and custom-role lifecycle actions, and aligns the queue E2E with automatic queue loading.
+- The Local full-stack workflow checks out Web `main` and records the exact SHA used. Do not infer that SHA from this document.
 
 ## Expected integrated browser coverage
 
@@ -23,6 +23,8 @@ The updated Chromium PKCE journey must verify:
 4. **PatientRegistrar OPD workflow:** keyboard-activate patient search, patient selection, available-slot selection, appointment confirmation, check-in, billable-visit loading, receipt opening, appointment-list loading and cancellation/confirmation.
 5. **ClinicalUser identity confirmation:** use Space to toggle the required patient-identity confirmation checkbox; do not enter or sign new clinical content in this keyboard acceptance.
 6. **PlatformOperator:** navigate to Tenant lifecycle with the keyboard, create a uniquely named synthetic tenant in Provisioning, then permanently close that same test tenant using the keyboard and verify the terminal Closed state.
+7. **HospitalAdmin People & access:** navigate to Memberships with the keyboard; create, resend and revoke a synthetic invitation using Enter; verify the development hand-off and delivery status remain explicit and no email is claimed.
+8. **HospitalAdmin custom roles:** create a custom role, toggle permissions with Space, edit/save, deactivate and reactivate it using Enter; preserve required reasons and verify each persisted lifecycle state.
 
 The test does not provision a TenantAdmin, does not grant a clinical/IPD role, and does not change tenant or patient visibility. The platform tenant is created and closed entirely in the disposable CI database.
 
@@ -51,4 +53,20 @@ The Local workflow's real-OIDC browser step is the authoritative integrated exec
 
 ## Evidence record
 
-**Status:** Awaiting the Local pull-request full-stack run against the merged Web PR #134. Append the exact run URL, checked-out SHAs and results only after both Local jobs complete.
+**First replay — Web PR #134 only — passed 2026-11-30**
+
+- Local run [#46369874759](https://github.com/HeapCare/HeapCare.Local/actions/runs/46369874759) passed both Local jobs: tooling validation and the full nine-service stack.
+- Local checkout: PR merge ref `18e774c1a569837116c21b4cf2ce03171e1cdcf9` (PR head `c3b0f0bb8467121442783ece258dc0de6fe98818`).
+- API main: `6b234ddb0cda5e1d14fbb761076c15c7ea79b257`.
+- Web main: `17e6283b5ba5a165967d02d2cb2963b9d7ce4e61` (PR #134).
+- Observability main: `84bc2ec84de9a1378ac376491d6f6e38dfdcabb6`.
+- Nine-service readiness, API/OTel/Jaeger/Npgsql telemetry and persisted Keycloak tenant/membership authorization passed.
+- PostgreSQL logical backup/isolated restore passed for 39 application tables with matching row counts.
+- Chromium real-Keycloak Authorization Code + PKCE: **14 passed**.
+- Firefox authenticated six-role accessibility baseline: **6 passed, 1 intentionally skipped** (the mutating role lifecycle flow is Chromium-only).
+- WebKit authenticated six-role accessibility baseline: **6 passed, 1 intentionally skipped**.
+- Docker/CI cleanup passed; temporary identities, secrets, containers, networks and volumes were removed.
+
+**Second replay — Web PR #135 included — pending**
+
+Web PR #135 is now merged as `c1d4fa77bd1f7a2ae954ce1f96ba5940d5255b8a`. The updated Local PR branch triggers a second full-stack run against the current Web main to execute the invitation and custom-role keyboard workflows against real Keycloak and PostgreSQL. Replace this pending status with exact run URL, SHAs, browser counts and cleanup result only after both Local jobs finish.
