@@ -6,9 +6,9 @@ Run the latest HeapCare.Web authenticated keyboard workflow changes against the 
 
 ## Exact Web change under test
 
-- Web PR #134 merged as `17e6283b5ba5a165967d02d2cb2963b9d7ce4e61`; PR #135 merged as `c1d4fa77bd1f7a2ae954ce1f96ba5940d5255b8a`.
+- Web PR #134 merged as `17e6283b5ba5a165967d02d2cb2963b9d7ce4e61`; PR #135 as `c1d4fa77bd1f7a2ae954ce1f96ba5940d5255b8a`; PR #136 as `9598294bb0737dd93691bf97370953a23f7a031e`; PR #138 as `0add589299c19cb405ac40ba281004fe50a4b9ab`; and PR #137 as `f11a381ab142cf4aab847b69dce890294e817ebf`.
 - Real-OIDC Playwright files: `e2e-real/real-keycloak-pkce.spec.ts` and `e2e-real/real-keycloak-authenticated-accessibility.spec.ts`.
-- PR #134 adds keyboard cashier/PlatformOperator/PatientRegistrar/ClinicalUser/facility-role journeys. PR #135 adds keyboard HospitalAdmin invitation and custom-role lifecycle actions, and aligns the queue E2E with automatic queue loading.
+- PR #134 adds keyboard cashier/PlatformOperator/PatientRegistrar/ClinicalUser/facility-role journeys. PR #135 adds keyboard HospitalAdmin invitation and custom-role lifecycle actions and fixes the automatic queue-load test. PR #136 verifies independent scoped role assignment create/revoke. PR #138 fixes test synchronization by using the explicit membership Refresh action after navigation. PR #137 adds real-OIDC paid-invoice printing and a partially paid status/balance print scenario.
 - The Local full-stack workflow checks out Web `main` and records the exact SHA used. Do not infer that SHA from this document.
 
 ## Expected integrated browser coverage
@@ -26,6 +26,7 @@ The updated Chromium PKCE journey must verify:
 7. **HospitalAdmin People & access:** navigate to Memberships with the keyboard; create, resend and revoke a synthetic invitation using Enter; verify the development hand-off and delivery status remain explicit and no email is claimed.
 8. **HospitalAdmin custom roles:** create a custom role, toggle permissions with Space, edit/save, deactivate and reactivate it using Enter; preserve required reasons and verify each persisted lifecycle state.
 9. **HospitalAdmin multi-role membership:** locate the synthetic FacilityManager membership, add a FacilityViewer assignment scoped to the selected hospital, verify the original assignment remains Active and the legacy editor is locked while two assignments exist, then revoke only the temporary FacilityViewer assignment with a reason and verify the original role remains Active.
+10. **PatientRegistrar invoice print:** in the real OIDC billing workflow, print the paid invoice backed by the API/PostgreSQL fixture using Enter, assert only the invoice is visible under print media and patient identity is absent, then print the receipt separately. The standalone Web browser suite separately validates a PartiallyPaid invoice with INR 200 paid/INR 300 balance and keyboard printing.
 
 The test does not provision a TenantAdmin, does not grant a clinical/IPD role, and does not change tenant or patient visibility. The platform tenant is created and closed entirely in the disposable CI database.
 
@@ -83,8 +84,15 @@ The Local workflow's real-OIDC browser step is the authoritative integrated exec
 - Authenticated six-role WebKit baseline: **6 passed, 1 intentionally skipped**.
 - CI diagnostics were skipped because no failures occurred. Nine-service stack, containers, network, volumes and CI-only credential files were cleaned up successfully.
 
-**Third replay — Web PR #136 — pending**
+**Third replay — Web PR #136 — failed on test synchronization, not authorization — 2026-11-30**
 
-Web PR #136 is merged as `9598294bb0737dd93691bf97370953a23f7a031e`. It adds a Chromium real-OIDC mutation journey that grants a temporary hospital-scoped FacilityViewer assignment to an existing synthetic FacilityManager membership, verifies both assignments remain active and the legacy editor is locked, then revokes only the added assignment with an audit reason. A new Local replay against Web main must validate this against real Keycloak and PostgreSQL and pass the infrastructure, telemetry, backup/restore, browser, accessibility and cleanup gates. Record exact checkout SHAs and results when complete.
+- Local run [#46373565969](https://github.com/HeapCare/HeapCare.Local/actions/runs/46373565969) passed tooling validation, nine-service stack readiness, persisted Keycloak identity/multi-tenant checks and the 39-table PostgreSQL backup/restore.
+- The Chromium real-OIDC suite passed **14 of 15 tests**. The new role-assignment test timed out waiting for the membership-list GET. The membership component is mounted with the authenticated shell even while its route is hidden, so its initial list request may finish before keyboard navigation. The test subscribed after that request. Existing role, invitation, OPD, PlatformOperator and cashier tests passed.
+- Web PR #138 (`0add589299c19cb405ac40ba281004fe50a4b9ab`) fixes the synchronization by keyboard-activating the explicit membership Refresh action after navigation, then waiting for that deterministic GET. Its exact-head Web CI passed Chromium E2E, unit/build, Firefox/WebKit smoke, Docker/CSP smoke and cleanup.
+- The Local failure's diagnostics and CI cleanup completed; no authorization denial or application permission change was observed.
+
+**Fourth replay — Web PRs #136, #138 and #137 — pending**
+
+A fresh Local full-stack run against the merged Web main must execute the corrected role-assignment mutation and the real-OIDC paid-invoice print path. It must pass both Local jobs, Chromium PKCE, Firefox/WebKit baselines, PostgreSQL restore and full cleanup. Record exact Local/API/Web/Observability SHAs and results after completion.
 
 **Acceptance boundary:** This proves synthetic integrated flows against the current local stack. It does not certify native assistive technology, full WCAG 2.2 AA, hospital pilot readiness, production disaster recovery or clinical safety. Manual Windows/macOS/Ubuntu, Edge/Safari, NVDA/JAWS/VoiceOver and contrast/zoom/reflow review remain open under Doc #201.
