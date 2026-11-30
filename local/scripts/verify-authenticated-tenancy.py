@@ -2331,6 +2331,59 @@ def run() -> None:
         403,
     )
 
+    clinical_history_path = (
+        f"/api/v1/hospitals/{hospital_a}/opd/patients/{clinical_patient_id}/clinical-history"
+        f"?departmentId={department_a}&page=1&pageSize=25"
+    )
+    clinical_history = require_status(
+        "ClinicalUser reads the department-scoped metadata-only patient history",
+        api.call("GET", clinical_history_path, tokens["clinical-user"], tenant_a),
+        200,
+    )
+    history_items = clinical_history.get("items", [])
+    history_item = next(
+        (item for item in history_items if item.get("id") == clinical_encounter_id),
+        None,
+    )
+    if (
+        history_item is None
+        or history_item.get("departmentId") != department_a
+        or history_item.get("status") != "Closed"
+        or history_item.get("hasAmendments") is not True
+    ):
+        raise AssertionError(
+            "Clinical history did not return the closed, amended encounter in its authorized department."
+        )
+    serialized_history = json.dumps(clinical_history)
+    forbidden_history_fields = (
+        "patientId",
+        "patientName",
+        "givenName",
+        "familyName",
+        "dateOfBirth",
+        "mrn",
+        "chiefComplaint",
+        "history",
+        "examination",
+        "assessment",
+        "plan",
+        "authorSubject",
+        "reason",
+        "content",
+    )
+    if any(f'"{field}"' in serialized_history for field in forbidden_history_fields):
+        raise AssertionError("Clinical history disclosed patient identity, note, amendment or author fields.")
+
+    expect_api_status(
+        "PatientRegistrar cannot read the patient clinical history",
+        api,
+        "GET",
+        clinical_history_path,
+        tokens["patient-registrar"],
+        tenant_a,
+        403,
+    )
+
     print("Verified real Keycloak ClinicalUser draft, signature attribution, signed-note immutability, close, append-only amendment and PatientRegistrar denial using synthetic CI records.")
 
     # Verify the OPD billing workflow with real Keycloak-issued HospitalAdmin
