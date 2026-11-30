@@ -104,8 +104,15 @@ The Local workflow's real-OIDC browser step is the authoritative integrated exec
 - The preceding Local run [#46375345702](https://github.com/HeapCare/HeapCare.Local/actions/runs/46375345702) again passed the nine-service stack, persisted Keycloak/multi-tenant authorization, 39-table PostgreSQL backup/restore and cleanup. Chromium passed **14 of 15** tests. The role-assignment flow now found the target FacilityManager membership and reached role selection; it then timed out because the test used `#assignment-create-scope-type-0` and `#assignment-create-scope-hospital-0`, while the actual ScopeEditor prefixes those IDs with the membership ID. Application authorization was not reached or changed.
 - PR #139 updates the browser test to use `#assignment-create-{membershipId}-scope-type-0` and `#assignment-create-{membershipId}-scope-hospital-0`, verifies Hospital scope and preserves the existing create/revoke assertions.
 
-**Sixth replay — after Web PR #139 — pending**
+**Sixth replay — stale pre-PR #141 Web checkout — not a valid verification of the corrected scenario — 2026-11-30**
 
-Rerun the Local full-stack workflow against Web main containing PRs #134–#139 and #137. It must pass the corrected independent role-assignment create/revoke mutation and real-OIDC paid invoice/receipt print, both Local jobs, 14+ Chromium PKCE tests, Firefox/WebKit baselines, PostgreSQL restore and full cleanup. Record exact Local/API/Web/Observability SHAs and results after completion.
+- Local run [#46379211016](https://github.com/HeapCare/HeapCare.Local/actions/runs/46379211016) started at 08:09:00 UTC and completed at 08:13:40 UTC. It passed the nine-service stack, real Keycloak identities/persisted role checks and the 39-table PostgreSQL logical backup/restore. Chromium passed **14 of 15** tests; the remaining failure was an assertion for the previous test scenario's text ("Temporary read-only facility support").
+- Web PR #141 did not merge until 08:13:04 UTC, after the Local run had already checked out Web main. Therefore that run exercised the pre-#141 browser code and cannot validate the new fixture-target scenario. The Local branch did include the new `facilityViewerMembershipId` in its temporary synthetic browser manifest.
+- Web PR #141 is now merged as `5a2a919691267c0dbd364755b93419558f528553`. The current Web test targets the actual seeded FacilityViewer membership, creates the department-scoped FacilityManager role, verifies the original Viewer assignment remains active and the legacy editor is locked, then revokes only the added Manager assignment.
+- Web PR #140 is also merged as `5d1b0dbbb839e46af34cb56056de354f21bf6e40`; it defers membership/role/invitation/department requests until People & Access is opened.
+
+**Seventh replay — after Web PR #141 — pending**
+
+Trigger a new Local full-stack run now that Web main includes PR #140 and #141. It must prove the corrected seeded-member role-assignment create/revoke journey and real-OIDC paid-invoice/receipt print, pass both Local jobs, Chromium PKCE, Firefox/WebKit six-role baseline, PostgreSQL restore and full CI cleanup. Record exact Local/API/Web/Observability checkout SHAs and test counts after completion.
 
 **Acceptance boundary:** This proves synthetic integrated flows against the current local stack. It does not certify native assistive technology, full WCAG 2.2 AA, hospital pilot readiness, production disaster recovery or clinical safety. Manual Windows/macOS/Ubuntu, Edge/Safari, NVDA/JAWS/VoiceOver and contrast/zoom/reflow review remain open under Doc #201.
