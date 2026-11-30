@@ -55,3 +55,35 @@ Pending this PR's two required Local jobs. Record before merge:
 - Trace/metric smoke result and cleanup result.
 
 Do not mark acceptance passed until both required jobs succeed on the exact revisions recorded by the workflow.
+
+## Completed evidence — 2026-11-30
+
+<details>
+<summary>Full-stack acceptance record</summary>
+
+Workflow: [Local PR #63 full-stack verification run #46413418801](https://github.com/HeapCare/HeapCare.Local/actions/runs/46413418801)
+
+Both PR jobs succeeded:
+- `validate` — passed.
+- `Full nine-service Docker stack and API telemetry verification` — passed.
+
+Exact cross-repository revisions recorded by the workflow:
+- Local PR head: `669cbecde10d7d4065f93e0b357dd7847d43cbb3`.
+- API: `b436f48ebaf69efd5abc4f167f8588916e956bb7`.
+- Web: `ae06028b71944f18f1ffd4e89ed75fd7248c940f`.
+- Observability: `84bc2ec84de9a1378ac376491d6f6e38dfdcabb6`.
+
+Observed results:
+- The complete nine-service Compose stack started and passed its smoke checks.
+- Real Keycloak issuer/discovery and issued-token issuer/audience validation passed.
+- Persisted real-Keycloak identities for the five tenant roles and the separate PlatformOperator were verified; same-assignment permission/scope enforcement, invitation lifecycle, role assignment, tenant separation and ClinicalUser OPD note signing/amendment boundaries passed.
+- Real-Keycloak Authorization Code + PKCE Chromium browser acceptance: **15 passed**. This included persisted tenant workspace, FacilityManager/PatientRegistrar/ClinicalUser access, settled receipt printing, PlatformOperator keyboard control-plane flow, scoped role assignment and invitation lifecycle.
+- Authenticated six-role Firefox baseline: **6 passed**.
+- Authenticated six-role WebKit baseline: **6 passed**.
+- PostgreSQL logical backup and isolated restore: **39 application tables** restored with matching row counts.
+- API-to-Collector-to-Jaeger traces, an Npgsql database span and Collector-fed API request metrics verified.
+- Full-stack cleanup stopped and removed all nine containers, CI volumes and network; CI-only secret material was cleaned.
+
+This verifies the merged API and Web implementation in the Local synthetic environment. It does not certify clinical policy, privacy/legal compliance, manual WCAG conformance, production disaster recovery or production readiness.
+
+</details>
