@@ -111,8 +111,16 @@ The Local workflow's real-OIDC browser step is the authoritative integrated exec
 - Web PR #141 is now merged as `5a2a919691267c0dbd364755b93419558f528553`. The current Web test targets the actual seeded FacilityViewer membership, creates the department-scoped FacilityManager role, verifies the original Viewer assignment remains active and the legacy editor is locked, then revokes only the added Manager assignment.
 - Web PR #140 is also merged as `5d1b0dbbb839e46af34cb56056de354f21bf6e40`; it defers membership/role/invitation/department requests until People & Access is opened.
 
-**Seventh replay — after Web PR #141 — pending**
+**Seventh replay — Web #141 integrated; API create passed; list refresh/UI assertion failed — 2026-11-30**
 
-Trigger a new Local full-stack run now that Web main includes PR #140 and #141. It must prove the corrected seeded-member role-assignment create/revoke journey and real-OIDC paid-invoice/receipt print, pass both Local jobs, Chromium PKCE, Firefox/WebKit six-role baseline, PostgreSQL restore and full CI cleanup. Record exact Local/API/Web/Observability checkout SHAs and test counts after completion.
+- Local run [#46386145062](https://github.com/HeapCare/HeapCare.Local/actions/runs/46386145062) checked out Web main `5a2a919691267c0dbd364755b93419558f528553` and Local QA head `e3f56b2530301b2469ae50ed15dccb59c58acdea`.
+- It passed the full nine-service Compose stack, real Keycloak-issued role identities/persisted multi-tenant checks and the 39-table PostgreSQL logical backup/restore. Tooling validation also passed.
+- Chromium passed **14 of 15** tests. The corrected test found the exact seeded FacilityViewer membership, added a Department-scoped FacilityManager assignment and received HTTP **201 Created**. The component's follow-up role-assignment list did not render a FacilityManager row with the expected reason. The failure is after create; it does not establish whether the GET returned a filtered/missing assignment or the client failed to render it.
+- CI diagnostics ran and the isolated nine-service stack, Keycloak/PostgreSQL volumes, network and temporary secret were removed successfully.
+- Web PR #142 is open and captures the post-create GET response; it asserts HTTP 200, both the new role code and exact Department scope/reason before checking the DOM. This distinguishes API visibility from UI rendering without changing product authorization.
+
+**Eighth replay — after Web PR #142 diagnostics — pending**
+
+After PR #142 passes Web CI and its findings are resolved, rerun Local against current Web main. Require the corrected role-assignment create/list/render/revoke flow, real-OIDC paid invoice/receipt print, both Local jobs, Chromium PKCE, Firefox/WebKit six-role baseline, PostgreSQL backup/restore and full cleanup. Record exact cross-repository checkout SHAs and test counts.
 
 **Acceptance boundary:** This proves synthetic integrated flows against the current local stack. It does not certify native assistive technology, full WCAG 2.2 AA, hospital pilot readiness, production disaster recovery or clinical safety. Manual Windows/macOS/Ubuntu, Edge/Safari, NVDA/JAWS/VoiceOver and contrast/zoom/reflow review remain open under Doc #201.
