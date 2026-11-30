@@ -1418,11 +1418,11 @@ def run() -> None:
     if (
         lifecycle_record is None
         or lifecycle_record.get("status") != "Revoked"
-        or lifecycle_record.get("deliveryStatus") != "DevelopmentHandOff"
+        or lifecycle_record.get("deliveryStatus") != "NotConfigured"
         or lifecycle_record.get("localSecret") is not None
     ):
         raise AssertionError(
-            "The tenant invitation list must retain the revoked lifecycle and delivery state without exposing its secret: "
+            "The tenant invitation list must retain the revoked lifecycle while withholding transient hand-off delivery state and secret: "
             f"{lifecycle_list!r}"
         )
 
