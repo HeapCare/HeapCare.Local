@@ -1300,8 +1300,16 @@ def run() -> None:
         (item for item in invitation_list.get("items", []) if item.get("id") == invitation_id),
         None,
     )
-    if accepted_record is None or accepted_record.get("status") != "Accepted":
-        raise AssertionError(f"The invitation is not retained as accepted: {invitation_list!r}")
+    if (
+        accepted_record is None
+        or accepted_record.get("status") != "Accepted"
+        or accepted_record.get("deliveryStatus") != "NotConfigured"
+        or accepted_record.get("localSecret") is not None
+    ):
+        raise AssertionError(
+            "The accepted invitation list projection must retain lifecycle state without exposing the one-time hand-off secret: "
+            f"{invitation_list!r}"
+        )
 
     print(
         "Verified real-Keycloak invitation hand-off, verified-email/subject binding, single-use acceptance, "
