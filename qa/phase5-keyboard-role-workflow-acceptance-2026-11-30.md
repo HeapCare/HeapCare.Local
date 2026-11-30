@@ -67,6 +67,19 @@ The Local workflow's real-OIDC browser step is the authoritative integrated exec
 - WebKit authenticated six-role accessibility baseline: **6 passed, 1 intentionally skipped**.
 - Docker/CI cleanup passed; temporary identities, secrets, containers, networks and volumes were removed.
 
-**Second replay — Web PR #135 included — pending**
+**Second replay — Web PR #135 included — passed 2026-11-30**
 
-Web PR #135 is now merged as `c1d4fa77bd1f7a2ae954ce1f96ba5940d5255b8a`. The updated Local PR branch triggers a second full-stack run against the current Web main to execute the invitation and custom-role keyboard workflows against real Keycloak and PostgreSQL. Replace this pending status with exact run URL, SHAs, browser counts and cleanup result only after both Local jobs finish.
+- Local run [#46370997582](https://github.com/HeapCare/HeapCare.Local/actions/runs/46370997582) passed both jobs: tooling validation and the full nine-service stack/API telemetry verification.
+- Local checkout: `9dc2a4b273e648b0b5270766bbda91ed912cf07c`.
+- API main: `6b234ddb0cda5e1d14fbb761076c15c7ea79b257`.
+- Web main: `c1d4fa77bd1f7a2ae954ce1f96ba5940d5255b8a` (PR #135).
+- Observability main: `84bc2ec84de9a1378ac376491d6f6e38dfdcabb6`.
+- Nine-service stack, API-to-Collector-to-Jaeger Npgsql tracing and request metrics passed.
+- Real Keycloak-issued tokens for all five persisted tenant roles, server-derived permissions, hospital isolation, cross-tenant mutation denial, and membership revoke/reactivate passed.
+- PostgreSQL logical backup and isolated restore passed for 39 application tables with matching row counts.
+- Real Keycloak Authorization Code + PKCE Chromium suite: **14 passed**. This includes keyboard PatientRegistrar cashier receipt printing, OPD booking/check-in/cancellation, ClinicalUser identity confirmation, FacilityViewer/FacilityManager boundaries, PlatformOperator synthetic tenant creation/closure, and the PR #135 invitation/custom-role keyboard workflows.
+- Authenticated six-role Firefox baseline: **6 passed, 1 intentionally skipped** (the mutation test is Chromium-only).
+- Authenticated six-role WebKit baseline: **6 passed, 1 intentionally skipped**.
+- CI diagnostics were skipped because no failures occurred. Nine-service stack, containers, network, volumes and CI-only credential files were cleaned up successfully.
+
+**Acceptance boundary:** This proves synthetic integrated flows against the current local stack. It does not certify native assistive technology, full WCAG 2.2 AA, hospital pilot readiness, production disaster recovery or clinical safety. Manual Windows/macOS/Ubuntu, Edge/Safari, NVDA/JAWS/VoiceOver and contrast/zoom/reflow review remain open under Doc #201.
