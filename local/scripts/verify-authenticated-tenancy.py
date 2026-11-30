@@ -1415,9 +1415,15 @@ def run() -> None:
         (item for item in lifecycle_list.get("items", []) if item.get("id") == lifecycle_invitation_id),
         None,
     )
-    if lifecycle_record is None or lifecycle_record.get("status") != "Revoked":
+    if (
+        lifecycle_record is None
+        or lifecycle_record.get("status") != "Revoked"
+        or lifecycle_record.get("deliveryStatus") != "DevelopmentHandOff"
+        or lifecycle_record.get("localSecret") is not None
+    ):
         raise AssertionError(
-            f"Resent/revoked invitation was not retained in its final state: {lifecycle_list!r}"
+            "The tenant invitation list must retain the revoked lifecycle and delivery state without exposing its secret: "
+            f"{lifecycle_list!r}"
         )
 
     print(
