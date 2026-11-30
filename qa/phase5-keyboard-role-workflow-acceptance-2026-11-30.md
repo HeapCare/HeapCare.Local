@@ -98,8 +98,14 @@ The Local workflow's real-OIDC browser step is the authoritative integrated exec
 - Web PR #139 is open to correct those exact locators and assert the Hospital scope; its Web CI must pass before the next Local replay.
 - The paid-invoice Local browser path remains in the same suite and must pass on the next replay.
 
-**Fifth replay — after Web PR #139 — pending**
+**Fifth replay — Web PR #139 locator correction — failed on test selector, not product behavior — 2026-11-30**
 
-Once PR #139 passes Web CI and is merged, rerun the Local full-stack workflow against current Web main. It must pass the corrected independent role-assignment create/revoke mutation and real-OIDC paid invoice/receipt print, both Local jobs, 14+ Chromium PKCE tests, Firefox/WebKit baselines, PostgreSQL restore and full cleanup. Record exact Local/API/Web/Observability SHAs and results after completion.
+- Web PR #139 is merged as `a9a192060549b80fd5fcf7d860808f76c452c90b` after passing full Web CI.
+- The preceding Local run [#46375345702](https://github.com/HeapCare/HeapCare.Local/actions/runs/46375345702) again passed the nine-service stack, persisted Keycloak/multi-tenant authorization, 39-table PostgreSQL backup/restore and cleanup. Chromium passed **14 of 15** tests. The role-assignment flow now found the target FacilityManager membership and reached role selection; it then timed out because the test used `#assignment-create-scope-type-0` and `#assignment-create-scope-hospital-0`, while the actual ScopeEditor prefixes those IDs with the membership ID. Application authorization was not reached or changed.
+- PR #139 updates the browser test to use `#assignment-create-{membershipId}-scope-type-0` and `#assignment-create-{membershipId}-scope-hospital-0`, verifies Hospital scope and preserves the existing create/revoke assertions.
+
+**Sixth replay — after Web PR #139 — pending**
+
+Rerun the Local full-stack workflow against Web main containing PRs #134–#139 and #137. It must pass the corrected independent role-assignment create/revoke mutation and real-OIDC paid invoice/receipt print, both Local jobs, 14+ Chromium PKCE tests, Firefox/WebKit baselines, PostgreSQL restore and full cleanup. Record exact Local/API/Web/Observability SHAs and results after completion.
 
 **Acceptance boundary:** This proves synthetic integrated flows against the current local stack. It does not certify native assistive technology, full WCAG 2.2 AA, hospital pilot readiness, production disaster recovery or clinical safety. Manual Windows/macOS/Ubuntu, Edge/Safari, NVDA/JAWS/VoiceOver and contrast/zoom/reflow review remain open under Doc #201.
