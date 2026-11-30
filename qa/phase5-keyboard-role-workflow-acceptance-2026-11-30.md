@@ -25,6 +25,7 @@ The updated Chromium PKCE journey must verify:
 6. **PlatformOperator:** navigate to Tenant lifecycle with the keyboard, create a uniquely named synthetic tenant in Provisioning, then permanently close that same test tenant using the keyboard and verify the terminal Closed state.
 7. **HospitalAdmin People & access:** navigate to Memberships with the keyboard; create, resend and revoke a synthetic invitation using Enter; verify the development hand-off and delivery status remain explicit and no email is claimed.
 8. **HospitalAdmin custom roles:** create a custom role, toggle permissions with Space, edit/save, deactivate and reactivate it using Enter; preserve required reasons and verify each persisted lifecycle state.
+9. **HospitalAdmin multi-role membership:** locate the synthetic FacilityManager membership, add a FacilityViewer assignment scoped to the selected hospital, verify the original assignment remains Active and the legacy editor is locked while two assignments exist, then revoke only the temporary FacilityViewer assignment with a reason and verify the original role remains Active.
 
 The test does not provision a TenantAdmin, does not grant a clinical/IPD role, and does not change tenant or patient visibility. The platform tenant is created and closed entirely in the disposable CI database.
 
@@ -81,5 +82,9 @@ The Local workflow's real-OIDC browser step is the authoritative integrated exec
 - Authenticated six-role Firefox baseline: **6 passed, 1 intentionally skipped** (the mutation test is Chromium-only).
 - Authenticated six-role WebKit baseline: **6 passed, 1 intentionally skipped**.
 - CI diagnostics were skipped because no failures occurred. Nine-service stack, containers, network, volumes and CI-only credential files were cleaned up successfully.
+
+**Third replay — Web PR #136 — pending**
+
+Web PR #136 is merged as `9598294bb0737dd93691bf97370953a23f7a031e`. It adds a Chromium real-OIDC mutation journey that grants a temporary hospital-scoped FacilityViewer assignment to an existing synthetic FacilityManager membership, verifies both assignments remain active and the legacy editor is locked, then revokes only the added assignment with an audit reason. A new Local replay against Web main must validate this against real Keycloak and PostgreSQL and pass the infrastructure, telemetry, backup/restore, browser, accessibility and cleanup gates. Record exact checkout SHAs and results when complete.
 
 **Acceptance boundary:** This proves synthetic integrated flows against the current local stack. It does not certify native assistive technology, full WCAG 2.2 AA, hospital pilot readiness, production disaster recovery or clinical safety. Manual Windows/macOS/Ubuntu, Edge/Safari, NVDA/JAWS/VoiceOver and contrast/zoom/reflow review remain open under Doc #201.
