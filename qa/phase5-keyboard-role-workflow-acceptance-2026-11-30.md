@@ -91,8 +91,15 @@ The Local workflow's real-OIDC browser step is the authoritative integrated exec
 - Web PR #138 (`0add589299c19cb405ac40ba281004fe50a4b9ab`) fixes the synchronization by keyboard-activating the explicit membership Refresh action after navigation, then waiting for that deterministic GET. Its exact-head Web CI passed Chromium E2E, unit/build, Firefox/WebKit smoke, Docker/CSP smoke and cleanup.
 - The Local failure's diagnostics and CI cleanup completed; no authorization denial or application permission change was observed.
 
-**Fourth replay — Web PRs #136, #138 and #137 — pending**
+**Fourth replay — Web PRs #136, #138 and #137 — failed on a test selector, not product behavior — 2026-11-30**
 
-A fresh Local full-stack run against the merged Web main must execute the corrected role-assignment mutation and the real-OIDC paid-invoice print path. It must pass both Local jobs, Chromium PKCE, Firefox/WebKit baselines, PostgreSQL restore and full cleanup. Record exact Local/API/Web/Observability SHAs and results after completion.
+- Local run [#46375345702](https://github.com/HeapCare/HeapCare.Local/actions/runs/46375345702) passed the nine-service stack, Keycloak identities/persisted multi-tenant authorization, 39-table PostgreSQL backup/restore and CI cleanup.
+- Chromium passed **14 of 15 tests**. The role-assignment test now triggered the memberships refresh and found the target FacilityManager membership, but timed out locating the scope editor control. Source review confirmed the component ID is prefixed by the membership ID (`assignment-create-{membershipId}-scope-type-0` and `assignment-create-{membershipId}-scope-hospital-0)); the test used IDs without that prefix. Existing application logic and permissions were not changed.
+- Web PR #139 is open to correct those exact locators and assert the Hospital scope; its Web CI must pass before the next Local replay.
+- The paid-invoice Local browser path remains in the same suite and must pass on the next replay.
+
+**Fifth replay — after Web PR #139 — pending**
+
+Once PR #139 passes Web CI and is merged, rerun the Local full-stack workflow against current Web main. It must pass the corrected independent role-assignment create/revoke mutation and real-OIDC paid invoice/receipt print, both Local jobs, 14+ Chromium PKCE tests, Firefox/WebKit baselines, PostgreSQL restore and full cleanup. Record exact Local/API/Web/Observability SHAs and results after completion.
 
 **Acceptance boundary:** This proves synthetic integrated flows against the current local stack. It does not certify native assistive technology, full WCAG 2.2 AA, hospital pilot readiness, production disaster recovery or clinical safety. Manual Windows/macOS/Ubuntu, Edge/Safari, NVDA/JAWS/VoiceOver and contrast/zoom/reflow review remain open under Doc #201.
