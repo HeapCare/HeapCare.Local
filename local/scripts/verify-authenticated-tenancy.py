@@ -501,7 +501,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -1300,12 +1300,143 @@ def run() -> None:
         (item for item in invitation_list.get("items", []) if item.get("id") == invitation_id),
         None,
     )
-    if accepted_record is None or accepted_record.get("status") != "Accepted":
-        raise AssertionError(f"The invitation is not retained as accepted: {invitation_list!r}")
+    if (
+        accepted_record is None
+        or accepted_record.get("status") != "Accepted"
+        or accepted_record.get("deliveryStatus") != "NotConfigured"
+        or accepted_record.get("localSecret") is not None
+    ):
+        raise AssertionError(
+            "The accepted invitation list projection must retain lifecycle state without exposing the one-time hand-off secret: "
+            f"{invitation_list!r}"
+        )
 
     print(
         "Verified real-Keycloak invitation hand-off, verified-email/subject binding, single-use acceptance, "
         "two independent roles, same-assignment Department write scope, patient denial and accepted audit lifecycle."
+    )
+
+    # Exercise the invitation management lifecycle using a second synthetic
+    # identity. This one is intentionally not accepted: the test verifies
+    # pending -> resent -> revoked in PostgreSQL without sending email.
+    lifecycle_invitee_claims = decode_jwt_payload(tokens["invitation-lifecycle"])
+    lifecycle_invitee_email = lifecycle_invitee_claims.get("email")
+    if not lifecycle_invitee_email or lifecycle_invitee_claims.get("email_verified") is not True:
+        raise AssertionError(
+            "The invitation lifecycle identity must have exactly one verified synthetic email claim."
+        )
+
+    lifecycle_invitation = require_status(
+        "Create a synthetic pending invitation for resend/revoke acceptance",
+        api.call(
+            "POST",
+            "/api/v1/tenant/invitations",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "invitedEmail": lifecycle_invitee_email,
+                "roleAssignments": [
+                    {
+                        "roleCode": "FacilityViewer",
+                        "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+                        "effectiveFromUtc": None,
+                        "effectiveUntilUtc": None,
+                    },
+                ],
+                "expiresAtUtc": None,
+                "reason": "Real Keycloak invitation resend/revoke lifecycle acceptance",
+                "idempotencyKey": f"ci-invitation-lifecycle-{suffix}",
+            },
+        ),
+        201,
+    )
+    lifecycle_invitation_id = lifecycle_invitation.get("id")
+    original_lifecycle_secret = lifecycle_invitation.get("localSecret")
+    if (
+        not lifecycle_invitation_id
+        or lifecycle_invitation.get("status") != "Pending"
+        or lifecycle_invitation.get("deliveryStatus") != "DevelopmentHandOff"
+        or not original_lifecycle_secret
+        or len(original_lifecycle_secret) < 40
+        or "secretHash" in lifecycle_invitation
+    ):
+        raise AssertionError(
+            f"New invitation lifecycle response exposed unexpected data or state: {lifecycle_invitation!r}"
+        )
+
+    resent_lifecycle_invitation = require_status(
+        "Resend a pending invitation and rotate its one-time secret",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/invitations/{lifecycle_invitation_id}/resend",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {"reason": "Rotate the synthetic invitation hand-off secret."},
+        ),
+        200,
+    )
+    rotated_lifecycle_secret = resent_lifecycle_invitation.get("localSecret")
+    if (
+        resent_lifecycle_invitation.get("id") != lifecycle_invitation_id
+        or resent_lifecycle_invitation.get("status") != "Pending"
+        or resent_lifecycle_invitation.get("deliveryStatus") != "DevelopmentHandOff"
+        or not rotated_lifecycle_secret
+        or len(rotated_lifecycle_secret) < 40
+        or rotated_lifecycle_secret == original_lifecycle_secret
+        or "secretHash" in resent_lifecycle_invitation
+    ):
+        raise AssertionError(
+            f"Resend did not rotate the one-time secret safely: {resent_lifecycle_invitation!r}"
+        )
+
+    revoked_lifecycle_invitation = require_status(
+        "Revoke the resent pending invitation",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/invitations/{lifecycle_invitation_id}/revoke",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {"reason": "The synthetic invitation is no longer required."},
+        ),
+        200,
+    )
+    if (
+        revoked_lifecycle_invitation.get("id") != lifecycle_invitation_id
+        or revoked_lifecycle_invitation.get("status") != "Revoked"
+        or revoked_lifecycle_invitation.get("localSecret") is not None
+    ):
+        raise AssertionError(
+            f"Invitation revoke did not persist the terminal state safely: {revoked_lifecycle_invitation!r}"
+        )
+
+    lifecycle_list = require_status(
+        "Verify resent/revoked invitation lifecycle persisted in the tenant list",
+        api.call(
+            "GET",
+            "/api/v1/tenant/invitations?page=1&pageSize=50",
+            tokens["tenant-a-admin"],
+            tenant_a,
+        ),
+        200,
+    )
+    lifecycle_record = next(
+        (item for item in lifecycle_list.get("items", []) if item.get("id") == lifecycle_invitation_id),
+        None,
+    )
+    if (
+        lifecycle_record is None
+        or lifecycle_record.get("status") != "Revoked"
+        or lifecycle_record.get("deliveryStatus") != "NotConfigured"
+        or lifecycle_record.get("localSecret") is not None
+    ):
+        raise AssertionError(
+            "The tenant invitation list must retain the revoked lifecycle while withholding transient hand-off delivery state and secret: "
+            f"{lifecycle_list!r}"
+        )
+
+    print(
+        "Verified real-Keycloak tenant invitation create/resend/revoke: one-time secret rotation, "
+        "explicit Development hand-off without email, and persisted Revoked state."
     )
 
     # Exercise M2 independent role assignments against real Keycloak-issued
