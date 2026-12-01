@@ -391,9 +391,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Api
-          # E-prescription acceptance pins API #192's merge; IPD acceptance uses the current IPD implementation branch.
+          # E-prescription acceptance pins API #192's merge; IPD acceptance pins API #193 with the requester/reviewer rejection integration test.
           # Other Local PRs/main runs use API main; manual dispatch may pin any exact ref.
-          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && 'feat/ipd-admission-request-mainline-20261201') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && 'feat/ipd-admission-request-mainline-20261201') || 'main' }}
+          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
