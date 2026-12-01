@@ -391,10 +391,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Api
-          # Pull requests and normal main runs default to main. A manual dispatch
-          # can pin an API feature branch for pre-merge real-Keycloak acceptance.
-          # Validate against the merged API main by default; manual dispatch can still pin an exact candidate ref.
-          ref: ${{ github.event.inputs.api_ref || 'main' }}
+          # The prescription acceptance PR pins API to the additive scoped-context candidate.
+          # Other Local PRs/main runs use API main; manual dispatch can pin any exact ref.
+          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && 'feat/user-context-scoped-role-assignments') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && 'feat/user-context-scoped-role-assignments') || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
