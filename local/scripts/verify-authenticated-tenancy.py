@@ -601,7 +601,7 @@ BEGIN
         v_now, {issuer_sql}, {reviewer_sql},
         NULL, NULL, NULL, {reason_sql},
         {tenant_sql}::uuid, v_now, v_now, gen_random_uuid()
-    FROM (VALUES ('opd.encounter.sign'), ('opd.encounter.amend')) AS capabilities(capability);
+    FROM (VALUES ('opd.encounter.sign'), ('opd.encounter.amend'), ('opd.prescription.sign'), ('opd.prescription.cancel')) AS capabilities(capability);
 END
 $heapcare_ci$;
 """
@@ -1040,6 +1040,65 @@ def run() -> None:
             f"The persisted tenant role catalogue is missing system roles: {expected_system_roles - baseline_codes!r}"
         )
 
+    prescription_permission_codes = {
+        "prescription.read",
+        "prescription.manage",
+        "prescription.sign",
+        "prescription.cancel",
+        "medication.catalogue.read",
+        "medication.catalogue.manage",
+    }
+    if not prescription_permission_codes.issubset(assignable_codes):
+        raise AssertionError(
+            "The tenant-wide HospitalAdmin cannot configure all six explicitly governed prescription/catalogue permissions."
+        )
+    for baseline_role in baseline_roles:
+        if baseline_role.get("isSystem") and prescription_permission_codes.intersection(
+            baseline_role.get("permissionCodes", [])
+        ):
+            raise AssertionError(
+                f"Existing system role {baseline_role.get('code')} unexpectedly contains prescription/catalogue grants."
+            )
+
+    prescription_role = require_status(
+        "Create the governed OPD prescription clinician custom role",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI OPD Prescription Clinician",
+                "description": "Department/hospital-scoped prescription drafts, read, sign and cancel; signing/cancellation still require independent verified-clinician capabilities.",
+                "permissionCodes": [
+                    "prescription.read",
+                    "prescription.manage",
+                    "prescription.sign",
+                    "prescription.cancel",
+                    "medication.catalogue.read",
+                ],
+                "reason": "Create governed synthetic OPD prescription clinician role.",
+            },
+        ),
+        201,
+    )
+    catalogue_role = require_status(
+        "Create the governed hospital medication catalogue custom role",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI Medication Catalogue Manager",
+                "description": "Can maintain the hospital-owned medication catalogue without prescription authoring or signing.",
+                "permissionCodes": ["medication.catalogue.read", "medication.catalogue.manage"],
+                "reason": "Create governed synthetic medication catalogue manager role.",
+            },
+        ),
+        201,
+    )
+
     custom_role = require_status(
         "Create least-privilege custom facility-read role",
         api.call(
@@ -1273,6 +1332,41 @@ def run() -> None:
         (gated_delegation[0], gated_delegation[1], gated_delegation[2]),
         403,
     )
+    restricted_prescription_delegation = api.call(
+        "POST",
+        roles_path,
+        tokens["delegated-admin"],
+        tenant_a,
+        {
+            "name": "CI Restricted Prescription Role",
+            "description": "A restricted delegator cannot create a prescription role.",
+            "permissionCodes": ["prescription.sign"],
+            "reason": "Verify prescription grants remain tenant-admin governed.",
+        },
+    )
+    require_status(
+        "Restricted custom administrator cannot create prescription roles",
+        (restricted_prescription_delegation[0], restricted_prescription_delegation[1], restricted_prescription_delegation[2]),
+        403,
+    )
+    restricted_prescription_assignment = api.call(
+        "POST",
+        f"/api/v1/tenant/memberships/{role_memberships['FacilityViewer']}/role-assignments",
+        tokens["delegated-admin"],
+        tenant_a,
+        {
+            "roleCode": prescription_role["code"],
+            "scopes": [{"scopeType": "Tenant"}],
+            "effectiveFromUtc": None,
+            "effectiveUntilUtc": None,
+            "reason": "Restricted delegator must not assign prescription role.",
+        },
+    )
+    require_status(
+        "Restricted custom administrator cannot assign a governed prescription role",
+        (restricted_prescription_assignment[0], restricted_prescription_assignment[1], restricted_prescription_assignment[2]),
+        403,
+    )
 
     hospital_a = create_hospital(
         api, tokens["shared"], tenant_a, "CI Hospital A", f"A-{suffix.upper()}"
@@ -1288,6 +1382,151 @@ def run() -> None:
     department_a_sibling = create_department(
         api, tokens["shared"], tenant_a, hospital_a,
         "CI Department A Sibling", f"DAS-{suffix.upper()}"
+    )
+
+    # Assign independent, hospital-scoped custom roles. The verified and
+    # unverified ClinicalUsers receive identical API grants so the negative
+    # sign/cancel path proves the clinical capability gate is independent.
+    for membership_key in ("ClinicalUser", "ClinicalUserUnverified"):
+        assignment = require_status(
+            f"Assign governed OPD prescription role to {membership_key}",
+            api.call(
+                "POST",
+                f"/api/v1/tenant/memberships/{role_memberships[membership_key]}/role-assignments",
+                tokens["tenant-a-admin"],
+                tenant_a,
+                {
+                    "roleCode": prescription_role["code"],
+                    "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+                    "effectiveFromUtc": None,
+                    "effectiveUntilUtc": None,
+                    "reason": "Synthetic hospital-scoped OPD prescription acceptance role.",
+                },
+            ),
+            201,
+        )
+        if assignment.get("roleCode") != prescription_role["code"] or assignment.get("status") != "Active":
+            raise AssertionError(f"The {membership_key} prescription role assignment was not persisted.")
+
+    catalogue_assignment = require_status(
+        "Assign a separate hospital-scoped medication catalogue manager role",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{role_memberships['FacilityViewer']}/role-assignments",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "roleCode": catalogue_role["code"],
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Synthetic hospital-scoped catalogue maintenance acceptance role.",
+            },
+        ),
+        201,
+    )
+    if catalogue_assignment.get("roleCode") != catalogue_role["code"]:
+        raise AssertionError("The separate catalogue manager role assignment was not persisted.")
+
+    catalogue_path = f"/api/v1/hospitals/{hospital_a}/medications/catalogue"
+    catalogue_item = require_status(
+        "FacilityViewer with the separate catalogue role creates a synthetic medication catalogue item",
+        api.call(
+            "POST",
+            catalogue_path,
+            tokens["facility-viewer"],
+            tenant_a,
+            {
+                "code": f"CI-SAMPLE-{suffix.upper()}",
+                "displayName": "CI Synthetic Sample Medicine",
+                "genericName": "Synthetic CI Test Compound",
+                "brandName": "CI Test Brand",
+                "dosageForm": "Tablet",
+                "strength": "CI test strength",
+                "defaultRoute": "Oral",
+            },
+        ),
+        201,
+    )
+    catalogue_item_id = catalogue_item.get("id")
+    if (
+        not catalogue_item_id
+        or catalogue_item.get("hospitalId") != hospital_a
+        or catalogue_item.get("isActive") is not True
+        or catalogue_item.get("code") != f"CI-SAMPLE-{suffix.upper()}"
+    ):
+        raise AssertionError(f"Synthetic medication catalogue item was not scoped to the hospital: {catalogue_item!r}")
+
+    catalogue_item_alt = require_status(
+        "Catalogue manager creates a second synthetic medicine for draft update acceptance",
+        api.call(
+            "POST",
+            catalogue_path,
+            tokens["facility-viewer"],
+            tenant_a,
+            {
+                "code": f"CI-SAMPLE-ALT-{suffix.upper()}",
+                "displayName": "CI Synthetic Alternate Medicine",
+                "genericName": "Synthetic CI Alternate Compound",
+                "brandName": None,
+                "dosageForm": "Capsule",
+                "strength": "CI alternate test strength",
+                "defaultRoute": "Oral",
+            },
+        ),
+        201,
+    )
+    catalogue_item_alt_id = catalogue_item_alt.get("id")
+    if not catalogue_item_alt_id:
+        raise AssertionError("Second synthetic medication catalogue item returned no ID.")
+
+    catalogue_page = require_status(
+        "Catalogue manager can list its hospital's active catalogue",
+        api.call("GET", catalogue_path + "?page=1&pageSize=25", tokens["facility-viewer"], tenant_a),
+        200,
+    )
+    if not any(item.get("id") == catalogue_item_id for item in catalogue_page.get("items", [])):
+        raise AssertionError("The active hospital medication catalogue omitted the synthetic item.")
+
+    prescriber_catalogue_page = require_status(
+        "OPD prescription clinician can read the hospital catalogue but cannot manage it",
+        api.call("GET", catalogue_path + "?page=1&pageSize=25", tokens["clinical-user"], tenant_a),
+        200,
+    )
+    if not any(item.get("id") == catalogue_item_id for item in prescriber_catalogue_page.get("items", [])):
+        raise AssertionError("The prescription clinician cannot read its hospital medication catalogue.")
+
+    expect_api_status(
+        "Prescription clinician cannot create or mutate catalogue definitions",
+        api,
+        "POST",
+        catalogue_path,
+        tokens["clinical-user"],
+        tenant_a,
+        403,
+        {
+            "code": f"CI-FORBIDDEN-{suffix.upper()}",
+            "displayName": "Must not be created",
+            "genericName": "Synthetic forbidden compound",
+            "brandName": None,
+            "dosageForm": "Tablet",
+            "strength": "N/A",
+            "defaultRoute": "Oral",
+        },
+    )
+    expect_api_status(
+        "Catalogue manager cannot create an OPD prescription without prescription permissions",
+        api,
+        "POST",
+        f"/api/v1/hospitals/{hospital_a}/opd/prescriptions",
+        tokens["facility-viewer"],
+        tenant_a,
+        403,
+        {
+            "encounterId": "00000000-0000-0000-0000-000000000000",
+            "reissueOfPrescriptionId": None,
+            "items": [],
+        },
     )
 
     # Only the first synthetic ClinicalUser is an explicitly reviewed doctor.
@@ -2546,6 +2785,308 @@ def run() -> None:
         or signed_encounter.get("signedBySubject") != subjects["clinical-user"]
     ):
         raise AssertionError("The verified synthetic clinician did not receive correct OPD signer attribution.")
+
+    # Exercise OPD e-prescriptions with separate API role grants and clinical
+    # privileges. Draft creation is permitted for the signed source encounter;
+    # signing/cancellation must independently pass the verified clinician gate.
+    prescription_path = f"/api/v1/hospitals/{hospital_a}/opd/prescriptions"
+    prescription_draft = require_status(
+        "Verified ClinicalUser creates a prescription draft linked to its signed OPD encounter",
+        api.call(
+            "POST",
+            prescription_path,
+            tokens["clinical-user"],
+            tenant_a,
+            {
+                "encounterId": clinical_encounter_id,
+                "reissueOfPrescriptionId": None,
+                "items": [{
+                    "medicationCatalogueItemId": catalogue_item_id,
+                    "dose": "1 synthetic unit",
+                    "route": "Oral",
+                    "frequency": "Once daily",
+                    "durationDays": 5,
+                    "quantity": 5,
+                    "instructions": "CI test data only; not a clinical instruction.",
+                }],
+            },
+        ),
+        201,
+    )
+    prescription_id = prescription_draft.get("id")
+    if (
+        not prescription_id
+        or prescription_draft.get("status") != "Draft"
+        or prescription_draft.get("hospitalId") != hospital_a
+        or prescription_draft.get("departmentId") != department_a
+        or prescription_draft.get("patientId") != clinical_patient_id
+        or prescription_draft.get("encounterId") != clinical_encounter_id
+        or prescription_draft.get("prescriberIssuer") != issuer
+        or prescription_draft.get("prescriberSubject") != subjects["clinical-user"]
+        or not prescription_draft.get("prescriberStaffProfileId")
+        or prescription_draft.get("signedAtUtc") is not None
+        or len(prescription_draft.get("items", [])) != 1
+        or prescription_draft["items"][0].get("medicationCode") != catalogue_item.get("code")
+    ):
+        raise AssertionError(f"Prescription draft did not preserve the signed encounter and clinician attribution: {prescription_draft!r}")
+
+    updated_prescription_draft = require_status(
+        "Original prescriber updates the unsigned draft and its medication snapshot",
+        api.call(
+            "PUT",
+            prescription_path + f"/{prescription_id}",
+            tokens["clinical-user"],
+            tenant_a,
+            {
+                "items": [{
+                    "medicationCatalogueItemId": catalogue_item_alt_id,
+                    "dose": "2 synthetic units",
+                    "route": "Oral",
+                    "frequency": "Twice daily",
+                    "durationDays": 3,
+                    "quantity": 6,
+                    "instructions": "Updated synthetic CI draft only.",
+                }],
+            },
+        ),
+        200,
+    )
+    if (
+        updated_prescription_draft.get("status") != "Draft"
+        or len(updated_prescription_draft.get("items", [])) != 1
+        or updated_prescription_draft["items"][0].get("medicationCode") != catalogue_item_alt.get("code")
+        or updated_prescription_draft["items"][0].get("dose") != "2 synthetic units"
+        or updated_prescription_draft["items"][0].get("quantity") != 6
+    ):
+        raise AssertionError("Prescription draft update did not replace the active item snapshot.")
+
+    # The same API permission role is deliberately assigned to an unverified
+    # ClinicalUser. It may create a draft, but cannot sign or cancel without
+    # its own active verified clinician link, in-date credential and privilege.
+    unverified_prescription_draft = require_status(
+        "Unverified ClinicalUser can create an unsigned draft but not a signed prescription",
+        api.call(
+            "POST",
+            prescription_path,
+            tokens["clinical-unverified"],
+            tenant_a,
+            {
+                "encounterId": clinical_encounter_id,
+                "reissueOfPrescriptionId": None,
+                "items": [{
+                    "medicationCatalogueItemId": catalogue_item_id,
+                    "dose": "1 synthetic unit",
+                    "route": "Oral",
+                    "frequency": "Once daily",
+                    "durationDays": 1,
+                    "quantity": 1,
+                    "instructions": "Unverified clinician CI negative-path fixture only.",
+                }],
+            },
+        ),
+        201,
+    )
+    unverified_prescription_id = unverified_prescription_draft.get("id")
+    if (
+        not unverified_prescription_id
+        or unverified_prescription_draft.get("status") != "Draft"
+        or unverified_prescription_draft.get("prescriberStaffProfileId") is not None
+    ):
+        raise AssertionError("Unverified ClinicalUser draft should remain unsigned without a linked staff profile.")
+
+    expect_api_status(
+        "Unverified ClinicalUser with prescription.sign API permission cannot sign without clinical capability",
+        api,
+        "POST",
+        prescription_path + f"/{unverified_prescription_id}/sign",
+        tokens["clinical-unverified"],
+        tenant_a,
+        403,
+    )
+    expect_api_status(
+        "A different verified prescriber cannot sign someone else's prescription draft",
+        api,
+        "POST",
+        prescription_path + f"/{unverified_prescription_id}/sign",
+        tokens["clinical-user"],
+        tenant_a,
+        403,
+    )
+
+    signed_prescription = require_status(
+        "Original verified prescriber signs the prescription after the OPD encounter",
+        api.call(
+            "POST",
+            prescription_path + f"/{prescription_id}/sign",
+            tokens["clinical-user"],
+            tenant_a,
+        ),
+        200,
+    )
+    signed_handoffs = signed_prescription.get("pharmacyHandoffs", [])
+    if (
+        signed_prescription.get("status") != "Signed"
+        or signed_prescription.get("signedByIssuer") != issuer
+        or signed_prescription.get("signedBySubject") != subjects["clinical-user"]
+        or not signed_prescription.get("signedAtUtc")
+        or len(signed_handoffs) != 1
+        or signed_handoffs[0].get("eventType") != "PrescriptionSigned"
+        or signed_handoffs[0].get("status") != "Pending"
+        or signed_handoffs[0].get("acknowledgedAtUtc") is not None
+    ):
+        raise AssertionError(f"Prescription signing or pending pharmacy hand-off evidence is invalid: {signed_prescription!r}")
+
+    expect_api_status(
+        "An unverified clinician cannot cancel a signed prescription despite holding the API cancel grant",
+        api,
+        "POST",
+        prescription_path + f"/{prescription_id}/cancel",
+        tokens["clinical-unverified"],
+        tenant_a,
+        403,
+        {"reason": "Unverified clinician cancellation denial."},
+    )
+    expect_api_status(
+        "A signed prescription is immutable and cannot be signed a second time",
+        api,
+        "POST",
+        prescription_path + f"/{prescription_id}/sign",
+        tokens["clinical-user"],
+        tenant_a,
+        409,
+    )
+
+    cancellation_reason = "Synthetic CI prescription cancellation reason."
+    cancelled_prescription = require_status(
+        "Original verified prescriber cancels the signed prescription with an attributed reason",
+        api.call(
+            "POST",
+            prescription_path + f"/{prescription_id}/cancel",
+            tokens["clinical-user"],
+            tenant_a,
+            {"reason": cancellation_reason},
+        ),
+        200,
+    )
+    cancelled_handoffs = cancelled_prescription.get("pharmacyHandoffs", [])
+    if (
+        cancelled_prescription.get("status") != "Cancelled"
+        or cancelled_prescription.get("cancelledByIssuer") != issuer
+        or cancelled_prescription.get("cancelledBySubject") != subjects["clinical-user"]
+        or cancelled_prescription.get("cancellationReason") != cancellation_reason
+        or len(cancelled_handoffs) != 2
+        or {item.get("eventType") for item in cancelled_handoffs}
+            != {"PrescriptionSigned", "PrescriptionCancelled"}
+        or any(item.get("status") != "Pending" or item.get("acknowledgedAtUtc") is not None for item in cancelled_handoffs)
+    ):
+        raise AssertionError(f"Prescription cancellation or pharmacy hand-off history is invalid: {cancelled_prescription!r}")
+
+    expect_api_status(
+        "A different unverified clinician cannot read prescriptions outside the granted department context",
+        api,
+        "GET",
+        prescription_path + f"/{prescription_id}",
+        tokens["facility-manager"],
+        tenant_a,
+        403,
+    )
+
+    reissued_prescription_draft = require_status(
+        "Original prescriber creates a replacement draft linked to the cancelled prescription",
+        api.call(
+            "POST",
+            prescription_path,
+            tokens["clinical-user"],
+            tenant_a,
+            {
+                "encounterId": clinical_encounter_id,
+                "reissueOfPrescriptionId": prescription_id,
+                "items": [{
+                    "medicationCatalogueItemId": catalogue_item_id,
+                    "dose": "1 synthetic unit",
+                    "route": "Oral",
+                    "frequency": "Once daily",
+                    "durationDays": 2,
+                    "quantity": 2,
+                    "instructions": "Replacement synthetic CI draft only.",
+                }],
+            },
+        ),
+        201,
+    )
+    if (
+        reissued_prescription_draft.get("status") != "Draft"
+        or reissued_prescription_draft.get("reissueOfPrescriptionId") != prescription_id
+        or reissued_prescription_draft.get("prescriberSubject") != subjects["clinical-user"]
+    ):
+        raise AssertionError("Replacement prescription draft did not preserve its cancelled original link.")
+
+    # The pharmacy integration is a pending outbox hand-off only. No pharmacy
+    # acknowledgement, dispensing, inventory deduction or nursing MAR is part
+    # of this acceptance. Check idempotency and ensure no event is falsely
+    # presented as acknowledged.
+    sql = f"""
+SELECT json_build_object(
+    'handoffCount', count(*),
+    'signedEventCount', count(*) FILTER (WHERE "EventType" = 'PrescriptionSigned'),
+    'cancelledEventCount', count(*) FILTER (WHERE "EventType" = 'PrescriptionCancelled'),
+    'pendingCount', count(*) FILTER (WHERE "Status" = 'Pending'),
+    'acknowledgedCount', count(*) FILTER (WHERE "Status" = 'Acknowledged'),
+    'distinctIdempotencyKeys', count(DISTINCT "IdempotencyKey"),
+    'activeItemCount', (
+        SELECT count(*) FROM opd_prescription_items
+        WHERE "PrescriptionId" = {_sql_literal(prescription_id)}::uuid AND "IsVoided" = FALSE
+    ),
+    'voidedItemCount', (
+        SELECT count(*) FROM opd_prescription_items
+        WHERE "PrescriptionId" = {_sql_literal(prescription_id)}::uuid AND "IsVoided" = TRUE
+    )
+)
+FROM prescription_pharmacy_handoffs
+WHERE "PrescriptionId" = {_sql_literal(prescription_id)}::uuid;
+"""
+    sql_result = subprocess.run(
+        [
+            "docker", "compose",
+            "--project-name", "heapcare-fullstack-ci",
+            "--env-file", str(ENV_FILE),
+            "-f", str(LOCAL_ROOT / "docker-compose.yml"),
+            "-f", str(LOCAL_ROOT / "docker-compose.observability.yml"),
+            "exec", "-T", "postgres",
+            "psql", "-U", "compilecare", "-d", "compilecare",
+            "-v", "ON_ERROR_STOP=1", "-At", "-c", sql,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if sql_result.returncode != 0:
+        safe_error = (sql_result.stderr or sql_result.stdout or "no database output")[-2000:]
+        raise RuntimeError(f"Could not verify synthetic prescription hand-off persistence: {safe_error}")
+    try:
+        prescription_summary = json.loads(sql_result.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError) as error:
+        raise RuntimeError("PostgreSQL returned an invalid prescription hand-off summary.") from error
+    expected_prescription_summary = {
+        "handoffCount": 2,
+        "signedEventCount": 1,
+        "cancelledEventCount": 1,
+        "pendingCount": 2,
+        "acknowledgedCount": 0,
+        "distinctIdempotencyKeys": 2,
+        "activeItemCount": 1,
+        "voidedItemCount": 1,
+    }
+    if prescription_summary != expected_prescription_summary:
+        raise AssertionError(f"Prescription hand-off/item persistence boundary failed: {prescription_summary!r}")
+
+    print(
+        "Verified real-Keycloak OPD e-prescription lifecycle: governed clinician/catalogue roles, "
+        "signed-encounter draft, original-prescriber update/sign/cancel, unverified clinician and "
+        "cross-prescriber denial, linked reissue, two idempotent pending pharmacy hand-offs, "
+        "exactly zero pharmacy acknowledgements, and no dispensing/inventory/MAR side effects."
+    )
 
     closed_encounter = require_status(
         "Verified ClinicalUser closes the signed synthetic OPD encounter",
