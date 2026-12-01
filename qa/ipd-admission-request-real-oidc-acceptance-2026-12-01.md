@@ -77,3 +77,19 @@ The same run completed 15 Chromium real-OIDC browser tests (15 passed), and Fire
 - API PR #189 remains the shared clinician authorization foundation and must merge first.
 - API PR #190 is green and ready for review but remains stacked on #189. Retarget/rebase it onto `main` only after #189 merges, then rerun all exact-head checks.
 - Local PR #67 contains the feature-specific real-OIDC acceptance and must remain unmerged until the matching API implementation reaches `main`; it currently pins the API feature branch for pre-merge validation.
+
+
+## Latest Local PR-head verification
+
+The Local tooling and full-stack workflow was rerun after the acceptance branch's final documentation update. The latest PR-head run is [#46612215103](https://github.com/HeapCare/HeapCare.Local/actions/runs/46612215103), with Local source head `7884587ad52ff7e9ed12e8845cd095a53cafc138` and exact API checkout `167b813515063a79799b606b992610aa0e6ad830`.
+
+This latest run again passed:
+- Tooling, Compose, Keycloak realm and observability validation.
+- Full nine-service Docker stack and API telemetry verification.
+- Real-Keycloak IPD request and independent hospital approval: the log confirms the department-scoped verified clinician request, separate hospital-scoped coordinator approval, self-approval and permission-boundary denials, replay-safe single episode creation, attributed domain audits, and no automatic bed placement.
+- Chromium real OIDC browser acceptance: 15 passed.
+- Firefox accessibility baseline: 6 passed, 1 expected skip.
+- WebKit accessibility baseline: 6 passed, 1 expected skip.
+- PostgreSQL logical backup/restore smoke test and isolated cleanup.
+
+This is the newest Local PR-head run and supersedes the earlier #46608817983 evidence above.
