@@ -47,3 +47,10 @@ The correction is API commit `846c7f4b1c5697b9486ed6b384a63c181a0f0d70`: new dra
 - Docker integration passed on the same head: [#46613901782](https://github.com/HeapCare/HeapCare.Api/actions/runs/46613901782).
 
 A new Local run from this commit must prove the end-to-end prescription update, signing, cancellation and reissue flow against the corrected API SHA before this acceptance can be marked PASS.
+
+
+## First corrected API real-Keycloak result and browser-fixture isolation
+
+The corrected API acceptance passed the full prescription lifecycle and PostgreSQL assertions on Local run [#46614805613](https://github.com/HeapCare/HeapCare.Local/actions/runs/46614805613). The Local full-stack job later failed in an existing Chromium tenant-role assignment test (14 of 15 Chromium tests passed). The failing assertion expected the legacy `Edit membership access` button to become enabled after revoking a temporary role. The prescription fixture had added the new catalogue-manager custom role to the shared FacilityViewer identity, leaving that identity with two active role assignments; the UI correctly kept the legacy editor disabled and directed the user to **Manage role assignments**.
+
+This was test-fixture contamination, not an API or prescription failure. API commit `6464359b9156ca497dd7d1f6e1a853f945a7f896` and all real-Keycloak prescription assertions had passed. Local commit `c6837f0ba93ec89d8f37be3d9db74342408473f5` creates a dedicated synthetic `catalogue-manager` Keycloak identity and membership for the catalogue-only custom role, leaving the shared FacilityViewer fixture unchanged. The next Local run is the verification target.
