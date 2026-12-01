@@ -1,7 +1,7 @@
 # OPD e-prescription — real-Keycloak acceptance
 
 **Date:** 1 December 2026  
-**Status:** In progress — full-stack acceptance not yet run  
+**Status:** PASSED — real-Keycloak nine-service acceptance completed on 1 December 2026  
 **Local branch:** `test/eprescription-real-oidc-acceptance-20261201`  
 **API ref:** `feat/opd-eprescription-lifecycle-main`  
 **API commit pinned by PR #188:** `6464359b9156ca497dd7d1f6e1a853f945a7f896`
@@ -24,3 +24,20 @@ Exercise the existing OPD e-prescription API through the real isolated Keycloak/
 ## Safety boundary
 
 This verifies the API's controlled draft/sign/cancel/outbox foundation only. It does not test or claim pharmacy acknowledgement, dispensing, stock deduction, controlled-drug processing, medication administration (MAR), refill or billing integration, national formulary integration, clinical appropriateness, or production readiness.
+
+
+## Acceptance result — PASSED
+
+- **Local workflow:** [#46620541969](https://github.com/HeapCare/HeapCare.Local/actions/runs/46620541969)
+- **Local PR head:** `72de417e156f4baaf12f3d31c7729250742a9a4b`
+- **Pinned API ref:** `feat/opd-eprescription-lifecycle-main`
+- **Exact API commit exercised:** `6464359b9156ca497dd7d1f6e1a853f945a7f896`
+- **Full nine-service Compose/API telemetry verification:** passed.
+- **Authenticated real-Keycloak workflow:** passed. It created/search-tested the synthetic hospital catalogue item, signed and cancelled a prescription as the verified OIDC clinician, created and signed an explicitly linked replacement, verified pending signing/cancellation pharmacy hand-offs, and denied signing by the unverified ClinicalUser.
+- **PostgreSQL logical backup/restore:** passed; 46 application tables were restored with matching row counts. This is a logical dump/restore smoke test only, not provider PITR or a production disaster-recovery drill.
+- **Chromium real Keycloak Authorization Code + PKCE:** 15 passed.
+- **Firefox authenticated six-role accessibility baseline:** 6 passed, 1 expected skip.
+- **WebKit authenticated six-role accessibility baseline:** 6 passed, 1 expected skip.
+- **Cleanup:** isolated Compose services, CI secrets and volumes removed successfully.
+
+The acceptance deliberately verifies the API's draft/sign/cancel/reissue and pending outbox hand-off foundation only. It does not claim pharmacy acknowledgement, dispensing, stock deduction, controlled-drug processing, MAR, refill, reimbursement, national formulary integration, clinical appropriateness or production readiness.
