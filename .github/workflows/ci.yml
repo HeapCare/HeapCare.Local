@@ -393,7 +393,9 @@ jobs:
           repository: HeapCare/HeapCare.Api
           # Pull requests and normal main runs default to main. A manual dispatch
           # can pin an API feature branch for pre-merge real-Keycloak acceptance.
-          ref: ${{ github.event.inputs.api_ref || 'main' }}
+          # The e-prescription acceptance PR pins the API to the committed prescription feature branch.
+          # Other Local PRs and normal main runs continue to exercise the merged API by default.
+          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && 'feat/opd-eprescription-lifecycle-main') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && 'feat/opd-eprescription-lifecycle-main') || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
@@ -443,6 +445,16 @@ jobs:
           test -f "$migration_dir/20261130160242_HardenClinicianReviewerCheckConstraints.cs"
           test -f "$migration_dir/20261130161459_EnforceClinicianReviewerSeparation.cs"
           echo "Clinician identity/credential/privilege migrations are present in the exact API checkout."
+
+      - name: Verify OPD e-prescription migration is present on the feature acceptance ref
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' || github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          migration_dir="HeapCare.Api/src/HeapCare.Infrastructure/Persistence/Migrations"
+          test -f "$migration_dir/20261201060052_AddOpdPrescriptions.cs"
+          test -f "$migration_dir/20261201060052_AddOpdPrescriptions.Designer.cs"
+          echo "The exact OPD e-prescription migration is present in the pinned API checkout."
 
       - name: Install .NET SDK for the shared observability projects
         uses: actions/setup-dotnet@v4
