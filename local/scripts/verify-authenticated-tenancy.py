@@ -1057,132 +1057,7 @@ def run() -> None:
                 f"Baseline system role {baseline_role.get('code')!r} unexpectedly includes prescription grants: {sorted(unexpected)!r}"
             )
 
-    # The six prescription/catalogue API grants are explicit custom-role
-    # permissions only. The verified doctor's clinical signing/cancellation
-    # privileges are seeded independently below and never inferred from roles.
-    prescription_permission_codes = {
-        "medication.catalogue.read",
-        "medication.catalogue.manage",
-        "prescription.read",
-        "prescription.manage",
-        "prescription.sign",
-        "prescription.cancel",
-    }
-    if not prescription_permission_codes.issubset(assignable_codes):
-        raise AssertionError(
-            "The prescription API permission catalogue is missing explicit custom-role grants: "
-            f"{sorted(prescription_permission_codes - assignable_codes)!r}"
-        )
 
-    catalogue_manager_role = require_status(
-        "Create governed medication catalogue manager role",
-        api.call(
-            "POST",
-            roles_path,
-            tokens["tenant-a-admin"],
-            tenant_a,
-            {
-                "name": "CI Medication Catalogue Manager",
-                "description": "Synthetic hospital-scoped access for the medication catalogue acceptance.",
-                "permissionCodes": [
-                    "medication.catalogue.read",
-                    "medication.catalogue.manage",
-                ],
-                "reason": "Real Keycloak OPD prescription acceptance fixture.",
-            },
-        ),
-        201,
-    )
-    prescription_role = require_status(
-        "Create governed OPD prescription prescriber role",
-        api.call(
-            "POST",
-            roles_path,
-            tokens["tenant-a-admin"],
-            tenant_a,
-            {
-                "name": "CI OPD Prescription Prescriber",
-                "description": "Synthetic department-scoped draft, read, signing and cancellation API access.",
-                "permissionCodes": [
-                    "medication.catalogue.read",
-                    "prescription.read",
-                    "prescription.manage",
-                    "prescription.sign",
-                    "prescription.cancel",
-                ],
-                "reason": "Real Keycloak OPD prescription acceptance fixture.",
-            },
-        ),
-        201,
-    )
-    catalogue_manager_code = catalogue_manager_role.get("code")
-    prescription_role_code = prescription_role.get("code")
-    if not catalogue_manager_code or not prescription_role_code:
-        raise AssertionError("The prescription custom-role creation responses did not include role codes.")
-
-    catalogue_manager_assignment = require_status(
-        "Assign catalogue management only at Hospital A scope",
-        api.call(
-            "POST",
-            f"/api/v1/tenant/memberships/{role_memberships['FacilityManager']}/role-assignments",
-            tokens["tenant-a-admin"],
-            tenant_a,
-            {
-                "roleCode": catalogue_manager_code,
-                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
-                "effectiveFromUtc": None,
-                "effectiveUntilUtc": None,
-                "reason": "Synthetic Hospital A medication catalogue manager assignment.",
-            },
-        ),
-        201,
-    )
-    prescription_assignment = require_status(
-        "Assign prescription API permissions to the verified clinician's department",
-        api.call(
-            "POST",
-            f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments",
-            tokens["tenant-a-admin"],
-            tenant_a,
-            {
-                "roleCode": prescription_role_code,
-                "scopes": [{"scopeType": "Department", "departmentId": department_a}],
-                "effectiveFromUtc": None,
-                "effectiveUntilUtc": None,
-                "reason": "Synthetic department-scoped verified prescription author assignment.",
-            },
-        ),
-        201,
-    )
-    unverified_prescription_assignment = require_status(
-        "Give the unverified synthetic user API permission but no clinical authority",
-        api.call(
-            "POST",
-            f"/api/v1/tenant/memberships/{role_memberships['ClinicalUserUnverified']}/role-assignments",
-            tokens["tenant-a-admin"],
-            tenant_a,
-            {
-                "roleCode": prescription_role_code,
-                "scopes": [{"scopeType": "Department", "departmentId": department_a}],
-                "effectiveFromUtc": None,
-                "effectiveUntilUtc": None,
-                "reason": "Synthetic unsigned-draft-only authorization boundary fixture.",
-            },
-        ),
-        201,
-    )
-    if (
-        catalogue_manager_assignment.get("status") != "Active"
-        or prescription_assignment.get("status") != "Active"
-        or unverified_prescription_assignment.get("status") != "Active"
-        or catalogue_manager_assignment.get("scopes") != [
-            {"scopeType": "Hospital", "hospitalId": hospital_a, "departmentId": None}
-        ]
-        or prescription_assignment.get("scopes") != [
-            {"scopeType": "Department", "hospitalId": hospital_a, "departmentId": department_a}
-        ]
-    ):
-        raise AssertionError("Prescription custom role assignments returned unexpected status or effective scope.")
 
     custom_role = require_status(
         "Create least-privilege custom facility-read role",
@@ -1433,6 +1308,136 @@ def run() -> None:
         api, tokens["shared"], tenant_a, hospital_a,
         "CI Department A Sibling", f"DAS-{suffix.upper()}"
     )
+
+    # Catalogue/prescription custom roles can only be scoped after the tenant's
+    # Hospital and Department resources exist. Baseline system-role grants were
+    # checked above; these assignments are separate and synthetic.
+    # The six prescription/catalogue API grants are explicit custom-role
+    # permissions only. The verified doctor's clinical signing/cancellation
+    # privileges are seeded independently below and never inferred from roles.
+    prescription_permission_codes = {
+        "medication.catalogue.read",
+        "medication.catalogue.manage",
+        "prescription.read",
+        "prescription.manage",
+        "prescription.sign",
+        "prescription.cancel",
+    }
+    if not prescription_permission_codes.issubset(assignable_codes):
+        raise AssertionError(
+            "The prescription API permission catalogue is missing explicit custom-role grants: "
+            f"{sorted(prescription_permission_codes - assignable_codes)!r}"
+        )
+
+    catalogue_manager_role = require_status(
+        "Create governed medication catalogue manager role",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI Medication Catalogue Manager",
+                "description": "Synthetic hospital-scoped access for the medication catalogue acceptance.",
+                "permissionCodes": [
+                    "medication.catalogue.read",
+                    "medication.catalogue.manage",
+                ],
+                "reason": "Real Keycloak OPD prescription acceptance fixture.",
+            },
+        ),
+        201,
+    )
+    prescription_role = require_status(
+        "Create governed OPD prescription prescriber role",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI OPD Prescription Prescriber",
+                "description": "Synthetic department-scoped draft, read, signing and cancellation API access.",
+                "permissionCodes": [
+                    "medication.catalogue.read",
+                    "prescription.read",
+                    "prescription.manage",
+                    "prescription.sign",
+                    "prescription.cancel",
+                ],
+                "reason": "Real Keycloak OPD prescription acceptance fixture.",
+            },
+        ),
+        201,
+    )
+    catalogue_manager_code = catalogue_manager_role.get("code")
+    prescription_role_code = prescription_role.get("code")
+    if not catalogue_manager_code or not prescription_role_code:
+        raise AssertionError("The prescription custom-role creation responses did not include role codes.")
+
+    catalogue_manager_assignment = require_status(
+        "Assign catalogue management only at Hospital A scope",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{role_memberships['FacilityManager']}/role-assignments",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "roleCode": catalogue_manager_code,
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Synthetic Hospital A medication catalogue manager assignment.",
+            },
+        ),
+        201,
+    )
+    prescription_assignment = require_status(
+        "Assign prescription API permissions to the verified clinician's department",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "roleCode": prescription_role_code,
+                "scopes": [{"scopeType": "Department", "departmentId": department_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Synthetic department-scoped verified prescription author assignment.",
+            },
+        ),
+        201,
+    )
+    unverified_prescription_assignment = require_status(
+        "Give the unverified synthetic user API permission but no clinical authority",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{role_memberships['ClinicalUserUnverified']}/role-assignments",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "roleCode": prescription_role_code,
+                "scopes": [{"scopeType": "Department", "departmentId": department_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Synthetic unsigned-draft-only authorization boundary fixture.",
+            },
+        ),
+        201,
+    )
+    if (
+        catalogue_manager_assignment.get("status") != "Active"
+        or prescription_assignment.get("status") != "Active"
+        or unverified_prescription_assignment.get("status") != "Active"
+        or catalogue_manager_assignment.get("scopes") != [
+            {"scopeType": "Hospital", "hospitalId": hospital_a, "departmentId": None}
+        ]
+        or prescription_assignment.get("scopes") != [
+            {"scopeType": "Department", "hospitalId": hospital_a, "departmentId": department_a}
+        ]
+    ):
+        raise AssertionError("Prescription custom role assignments returned unexpected status or effective scope.")
 
     # Only the first synthetic ClinicalUser is an explicitly reviewed doctor.
     # The second membership intentionally has no provider link, credential or
