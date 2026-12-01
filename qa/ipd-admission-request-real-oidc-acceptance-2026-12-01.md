@@ -1,11 +1,11 @@
 # IPD admission-request and approval — real-Keycloak acceptance
 
 **Date:** 1 December 2026  
-**Status:** In progress — validating the corrected role-creation and role-assignment delegation gates  
+**Status:** Passed — exact-ref real-Keycloak and nine-service acceptance  
 **Local PR:** HeapCare.Local #67  
 **Local branch:** `test/clinician-oidc-acceptance-rebased-20261201`  
 **API ref:** `feat/ipd-admission-request-lifecycle`  
-**Expected API commit for the rerun:** `167b813515063a79799b606b992610aa0e6ad830`
+**Validated API commit:** `167b813515063a79799b606b992610aa0e6ad830`
 
 ## Scope
 
@@ -27,16 +27,31 @@ The acceptance uses two separately authenticated Keycloak users:
 7. PostgreSQL confirms no bed placement is created by request approval.
 8. The original five system roles receive no new IPD permission grants. The actual requester requires both a custom role permission and the independently verified clinical capability.
 
-## Initial validation observation
+## Validation history and final result
 
-The first Local full-stack run correctly reached the real-Keycloak acceptance script but attempted to create the IPD requester custom role against API commit `09630f07fcc55c0ba26e6754683360494feaf2d5`. That revision's generic delegation rule returned HTTP 403 because it required an administrator to already hold the IPD permission it was assigning.
+Two initial Local runs exposed separate authorization gaps: the first showed that custom IPD roles could not be created, and the second showed that the resulting custom role could not be assigned to the verified requester. Both gates were corrected with a narrow exception for tenant-wide HospitalAdmin assignments carrying `membership.manage`; ordinary grants still require same-assignment delegation and target scopes remain inside effective membership-management scope. Regression tests prove HospitalAdmin create/assign succeeds while a restricted membership delegator is denied. A missing parenthesis found by the first build of the assignment fix was corrected before the passing run.
 
-A narrow API correction was committed as `b579743e479543bb9ce52ab38736c0059ce00337`: only a tenant-wide HospitalAdmin may create custom roles containing the two explicitly assignable IPD request/approval permissions. The second real-Keycloak run then exposed the separate membership-assignment validator, which still required the assigning administrator to hold the permission. That second gate was updated in `ed6374113d0a52ed9693356d22b6d3d45d060a49`, and API integration tests were added for HospitalAdmin success and restricted-delegator denial. Its first build found a missing closing parenthesis; the syntax correction is API commit `167b813515063a79799b606b992610aa0e6ad830`. This is the next API head to be exercised by the full-stack Local rerun. Do not merge until exact-head API checks and real-Keycloak acceptance pass.
+The final Local acceptance run [#46607789495](https://github.com/HeapCare/HeapCare.Local/actions/runs/46607789495) checked out exactly API commit `167b813515063a79799b606b992610aa0e6ad830` and completed successfully. The full-stack acceptance reported the IPD requester/coordinator workflow, attributed domain audits, exactly one admission, idempotent approval and zero automatic bed placements.
 
 ## Safety boundary
 
 All identities, patient records, OPD encounters and IPD requests are synthetic and live only in the ephemeral CI Keycloak/PostgreSQL stack. This acceptance does not authorize production role activation, clinical policy approval, pharmacy/medication administration, bed reservation or deployment.
 
+
+## Final verification results
+
+- Local tooling/Compose/observability validation: **passed**.
+- Full nine-service Docker stack and API telemetry verification: **passed**.
+- Real-Keycloak OIDC IPD workflow: **passed**. Verified clinician submits from its own signed OPD encounter; a separate hospital-scoped coordinator approves. Self-approval, coordinator-request, direct-admission bypass and requester-direct-admission access denials are confirmed.
+- Duplicate pending request: **HTTP 409**.
+- Approval replay: returns the same linked admission ID.
+- PostgreSQL assertions: exactly one linked admission; exactly one request-submitted, request-approved and admission-created audit event with correct OIDC actors; **zero bed placements**.
+- PostgreSQL logical backup/restore: **44 application tables** restored with matching row counts. This is a CI smoke test, not a production PITR/DR drill.
+- Chromium real Keycloak Authorization Code + PKCE browser suite: **15 passed**.
+- Firefox authenticated accessibility baseline: **6 passed, 1 intentionally skipped**.
+- WebKit authenticated accessibility baseline: **6 passed, 1 intentionally skipped**.
+- Isolated stack, CI-only secrets and volumes: cleaned up.
+- Passing run: [Local workflow #46607789495](https://github.com/HeapCare/HeapCare.Local/actions/runs/46607789495). Local source head: `2870e030eaad0d78739f37cadebf7bdb100a525f`. API source head: `167b813515063a79799b606b992610aa0e6ad830`.
 
 ## Delegation guard correction
 
