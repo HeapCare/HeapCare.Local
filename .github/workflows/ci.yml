@@ -821,6 +821,74 @@ jobs:
           Synthetic test identities, patients, encounters and medication catalogue entries only. No production readiness or clinical/pharmacy approval is implied.
           EOF
 
+      - name: Generate run-specific PASSED IPD admission QA note
+        if: success()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          local_ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-unknown}}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/ipd-admission-request-real-oidc-acceptance-2026-12-01.md <<EOF
+          # IPD admission request — real-Keycloak acceptance
+
+          **Status:** PASSED
+          **Date:** 1 December 2026
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local branch:** ${local_ref}
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          ## Passed acceptance
+
+          - Nine-service Docker Compose stack, API telemetry and persisted multi-tenant workflows.
+          - Real Keycloak identities for a verified department-scoped requesting clinician and a separate Hospital-scoped admission coordinator.
+          - Request submission only from the requesting clinician's own signed/closed OPD encounter.
+          - Duplicate pending request rejected with HTTP 409.
+          - Requester can read its own request; the Hospital coordinator can list and read requests in scope.
+          - Self-approval, coordinator request submission, and direct inpatient-admission bypass attempts were denied.
+          - Independent coordinator approval retained OIDC actor and reason; replay returned the same linked inpatient episode.
+          - PostgreSQL confirmed exactly one linked inpatient episode, one submitted/approved/admission-created domain audit event each, and zero bed placements.
+          - The original five system roles retained no IPD request or approval grants.
+          - PostgreSQL logical backup/restore smoke test and isolated stack cleanup passed.
+          - Browser HTML reports and screenshots from Chromium, Firefox and WebKit are included in the companion e-prescription acceptance evidence.
+
+          ## Safety boundary
+
+          All identities and domain records were synthetic and used only in the ephemeral CI environment. A pending request is not an admission, bed reservation or bed placement. Approval creates an episode but does not allocate a bed. This does not constitute clinical/policy approval, clinical/pharmacy sign-off, regulatory certification or production readiness.
+          EOF
+
+      - name: Generate run-specific FAILED IPD admission QA note
+        if: failure()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          local_ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-unknown}}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/ipd-admission-request-real-oidc-acceptance-2026-12-01.md <<EOF
+          # IPD admission request — real-Keycloak acceptance
+
+          **Status:** FAILED / INCOMPLETE — NOT RELEASE ACCEPTANCE
+          **Date:** 1 December 2026
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local branch:** ${local_ref}
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          The IPD admission request acceptance did not complete successfully. Review the linked run logs and failure diagnostics. This is not evidence of a passing release gate.
+
+          Synthetic identities and records only. No production clinical permission activation or policy approval is implied.
+          EOF
+
       - name: Upload real-OIDC HTML reports, screenshots and QA notes
         if: always()
         uses: actions/upload-artifact@v4
@@ -830,6 +898,7 @@ jobs:
             HeapCare.Web/playwright-report-real-oidc/
             HeapCare.Web/test-results-real-oidc/
             HeapCare.Local/qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md
+            HeapCare.Local/qa/ipd-admission-request-real-oidc-acceptance-2026-12-01.md
           if-no-files-found: warn
           retention-days: 14
 
