@@ -399,9 +399,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Web
-          # E-prescription acceptance pins Web #157; IPD acceptance pins Web #159's admission-request UI candidate.
+          # E-prescription acceptance pins Web #157; IPD acceptance pins Web #159's patient-identity-confirmed admission-request UI candidate.
           # Other Local PRs/main runs use Web main; manual dispatch can pin an exact ref.
-          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && 'fea2d0453872d7277b9217cb37818943e72f4b07') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && 'fea2d0453872d7277b9217cb37818943e72f4b07') || 'main' }}
+          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '92ceb974594e614a6d61323b24ba2f63610fa20b') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '92ceb974594e614a6d61323b24ba2f63610fa20b') || 'main' }}
           path: HeapCare.Web
 
       - uses: actions/checkout@v4
