@@ -722,6 +722,18 @@ jobs:
               e2e-real/real-keycloak-authenticated-accessibility.spec.ts
           done
 
+      - name: Upload real-OIDC HTML reports, screenshots and QA notes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: heapcare-real-oidc-qa-${{ github.run_id }}
+          path: |
+            HeapCare.Web/playwright-report-real-oidc/
+            HeapCare.Web/test-results-real-oidc/
+            HeapCare.Local/qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Capture full-stack diagnostics on failure
         if: failure()
         working-directory: HeapCare.Local
