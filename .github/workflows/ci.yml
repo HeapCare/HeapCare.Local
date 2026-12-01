@@ -391,17 +391,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Api
-          # Pull requests and normal main runs default to main. A manual dispatch
-          # can pin an API feature branch for pre-merge real-Keycloak acceptance.
-          ref: ${{ github.event.inputs.api_ref || 'main' }}
+          # The e-prescription acceptance PR validates the exact API #192 mainline merge.
+          # Other Local PRs/main runs use API main; manual dispatch may pin an exact ref.
+          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Web
-          # A manual dispatch can pin a Web feature branch for the same isolated
-          # OIDC, role, accessibility and browser workflow matrix.
-          ref: ${{ github.event.inputs.web_ref || 'main' }}
+          # The e-prescription acceptance PR validates the exact merged Web #157 mainline commit.
+          # Other Local PRs/main runs use Web main; manual dispatch can pin an exact ref.
+          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || 'main' }}
           path: HeapCare.Web
 
       - uses: actions/checkout@v4
@@ -426,6 +426,30 @@ jobs:
             git -C "$checkout" log -1 --format='%H %s'
           done
 
+      - name: Verify the scoped-role user-context contract in selected API checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          contracts="HeapCare.Api/src/HeapCare.Application/Tenancy/TenantMembershipContracts.cs"
+          endpoint="HeapCare.Api/src/HeapCare.Api/Endpoints/UserContextEndpoints.cs"
+          grep -Fq 'IReadOnlyList<TenantRoleAssignmentAuthorization>? RoleAssignments = null' "$contracts"
+          grep -Fq 'item.RoleAssignments ?? Array.Empty<TenantRoleAssignmentAuthorization>()' "$endpoint"
+          grep -Fq 'RoleAssignments);' "$endpoint"
+          grep -Fq 'const string targetSubject = "scoped-role-context-clinician";' HeapCare.Api/tests/HeapCare.IntegrationTests/UserTenantContextApiTests.cs
+          grep -Fq 'using System.Text.Json;' HeapCare.Api/tests/HeapCare.IntegrationTests/UserTenantContextApiTests.cs
+          grep -Fq 'roleAssignmentContext.CanAccessHospital(permission, hospitalId)' HeapCare.Api/src/HeapCare.Infrastructure/Clinical/OpdPrescriptionService.cs
+          test "$(grep -Fc 'new OrganizationScope(OrganizationScopeTypes.Department, hospitalId, departmentId)' HeapCare.Api/tests/HeapCare.IntegrationTests/OpdPrescriptionApiTests.cs)" -eq 2
+          echo "The selected API checkout exposes active scoped role assignments and verifies both department-scoped prescription flows plus parent-Hospital catalogue reads."
+
+      - name: Verify the Web browser acceptance searches the hospital catalogue API
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          browser_test="HeapCare.Web/e2e-real/real-keycloak-pkce.spec.ts"
+          grep -Fq 'url.pathname.includes("/medications/catalogue")' "$browser_test"
+          grep -Fq 'prescription-catalogue-search' "$browser_test"
+          echo "The selected Web checkout exercises the actual hospital catalogue search route."
+
       - name: Verify the invitation API migration is present
         shell: bash
         run: |
@@ -443,6 +467,15 @@ jobs:
           test -f "$migration_dir/20261130160242_HardenClinicianReviewerCheckConstraints.cs"
           test -f "$migration_dir/20261130161459_EnforceClinicianReviewerSeparation.cs"
           echo "Clinician identity/credential/privilege migrations are present in the exact API checkout."
+
+      - name: Verify OPD e-prescription migration is present in the selected API checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          migration_dir="HeapCare.Api/src/HeapCare.Infrastructure/Persistence/Migrations"
+          test -f "$migration_dir/20261201060052_AddOpdPrescriptions.cs"
+          test -f "$migration_dir/20261201060052_AddOpdPrescriptions.Designer.cs"
+          echo "The OPD e-prescription migration is present in the selected API checkout."
 
       - name: Install .NET SDK for the shared observability projects
         uses: actions/setup-dotnet@v4
@@ -711,6 +744,82 @@ jobs:
               --config=playwright.real-oidc.config.ts \
               e2e-real/real-keycloak-authenticated-accessibility.spec.ts
           done
+
+      - name: Generate run-specific PASSED QA evidence note
+        if: success()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          local_ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-unknown}}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md <<EOF
+          # OPD e-prescription — real-Keycloak acceptance
+
+          **Status:** PASSED
+          **Date:** 1 December 2026
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local branch:** ${local_ref}
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          ## Passed acceptance
+
+          - Nine-service Docker Compose stack and API telemetry verification.
+          - Real Keycloak-issued identities and persisted multi-tenant workflows.
+          - PostgreSQL logical backup/restore smoke test. This is not provider PITR or a production disaster-recovery drill.
+          - Chromium real-Keycloak Authorization Code + PKCE browser acceptance, including the verified clinician's encounter-bound prescription composer lifecycle.
+          - Firefox and WebKit authenticated six-role accessibility baseline.
+          - Run-specific HTML reports and screenshots for Chromium, Firefox and WebKit are included in this artifact.
+          - Isolated Compose services, CI-only secrets and volumes were removed.
+
+          ## Safety boundary
+
+          Synthetic test identities, patients, encounters and medication catalogue entries only. This verifies the controlled draft/sign/cancel/reissue and pending pharmacy outbox foundation only. It does not claim pharmacy acknowledgement, dispensing, stock deduction, controlled-drug processing, medication administration (MAR), refill, billing/reimbursement, national formulary integration, clinical appropriateness, clinical/pharmacy sign-off, regulatory certification or production readiness.
+          EOF
+
+      - name: Generate run-specific FAILED QA evidence note
+        if: failure()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          local_ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-unknown}}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md <<EOF
+          # OPD e-prescription — real-Keycloak acceptance
+
+          **Status:** FAILED / INCOMPLETE — NOT RELEASE ACCEPTANCE
+          **Date:** 1 December 2026
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local branch:** ${local_ref}
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          The acceptance workflow did not complete successfully. Use the linked run logs, browser HTML reports, screenshots and failure diagnostics to identify the failed stage. Do not treat this artifact as evidence of a passing release gate.
+
+          Synthetic test identities, patients, encounters and medication catalogue entries only. No production readiness or clinical/pharmacy approval is implied.
+          EOF
+
+      - name: Upload real-OIDC HTML reports, screenshots and QA notes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: heapcare-real-oidc-qa-${{ github.run_id }}
+          path: |
+            HeapCare.Web/playwright-report-real-oidc/
+            HeapCare.Web/test-results-real-oidc/
+            HeapCare.Local/qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Capture full-stack diagnostics on failure
         if: failure()
