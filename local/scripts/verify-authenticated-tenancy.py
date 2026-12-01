@@ -4341,6 +4341,11 @@ SELECT json_build_object(
                 "clinicalQueueTokenNumber": started_clinical_queue.get("tokenNumber"),
                 "clinicalQueueDateLocal": started_clinical_queue.get("queueDateLocal"),
                 "clinicalPatientFamilyName": clinical_patient_family_name,
+                "prescriptionQueueEntryId": prescription_queue_id,
+                "prescriptionQueueTokenNumber": prescription_walk_in.get("tokenNumber"),
+                "prescriptionQueueDateLocal": prescription_walk_in.get("queueDateLocal"),
+                "prescriptionPatientFamilyName": prescription_patient_payload["familyName"],
+                "prescriptionCatalogueCode": catalogue_code,
             }
         ),
         encoding="utf-8",
@@ -4395,6 +4400,11 @@ SELECT json_build_object(
         "clinicalQueueTokenNumber",
         "clinicalQueueDateLocal",
         "clinicalPatientFamilyName",
+        "prescriptionQueueEntryId",
+        "prescriptionQueueTokenNumber",
+        "prescriptionQueueDateLocal",
+        "prescriptionPatientFamilyName",
+        "prescriptionCatalogueCode",
     )
     if not all(browser_manifest.get(name) for name in required_opd_fixture_fields):
         raise AssertionError("The ephemeral browser manifest is missing its synthetic in-progress OPD queue fixture.")
