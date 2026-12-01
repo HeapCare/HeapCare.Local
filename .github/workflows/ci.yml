@@ -434,6 +434,16 @@ jobs:
           test -f "$migration_dir/20261129173901_AddTenantInvitations.Designer.cs"
           echo "Invitation migration is present in the exact HeapCare.Api checkout."
 
+      - name: Verify clinician identity foundation migrations are present
+        shell: bash
+        run: |
+          migration_dir="HeapCare.Api/src/HeapCare.Infrastructure/Persistence/Migrations"
+          test -f "$migration_dir/20261130144510_AddClinicianIdentityCredentialFoundation.cs"
+          test -f "$migration_dir/20261130155313_AddClinicianDualControlAttribution.cs"
+          test -f "$migration_dir/20261130160242_HardenClinicianReviewerCheckConstraints.cs"
+          test -f "$migration_dir/20261130161459_EnforceClinicianReviewerSeparation.cs"
+          echo "Clinician identity/credential/privilege migrations are present in the exact API checkout."
+
       - name: Install .NET SDK for the shared observability projects
         uses: actions/setup-dotnet@v4
         with:
