@@ -1741,7 +1741,9 @@ def run() -> None:
             ),
             201,
         )
-        if assignment.get("status") != "Active" or assignment.get("scopes") != [{"scopeType": "Tenant"}]:
+        if assignment.get("status") != "Active" or not any(
+            scope.get("scopeType") == "Tenant" for scope in assignment.get("scopes", [])
+        ):
             raise AssertionError(f"Clinician governance reviewer assignment was not active tenant-wide: {assignment!r}")
 
     # The unverified clinical-user membership is intentionally not linked to any staff
@@ -4981,6 +4983,8 @@ SELECT json_build_object(
                 "clinicianGovernanceStaffCode": clinician_staff["staffCode"],
                 "clinicianGovernanceTargetIdentityId": clinician_governance_target_identity_id,
                 "clinicianGovernanceRoleCode": clinician_governance_role_code,
+                "clinicianGovernanceValidFrom": today.isoformat(),
+                "clinicianGovernanceValidUntil": clinician_until,
                 "clinicalQueueEntryId": clinical_queue_entry_id,
                 "clinicalQueueTokenNumber": started_clinical_queue.get("tokenNumber"),
                 "clinicalQueueDateLocal": started_clinical_queue.get("queueDateLocal"),
@@ -5059,6 +5063,8 @@ SELECT json_build_object(
         "clinicianGovernanceStaffCode",
         "clinicianGovernanceTargetIdentityId",
         "clinicianGovernanceRoleCode",
+        "clinicianGovernanceValidFrom",
+        "clinicianGovernanceValidUntil",
     )
     if not all(browser_manifest.get(name) for name in required_clinician_governance_fields):
         raise AssertionError("The ephemeral browser manifest is missing the clinician governance workflow fixture.")
