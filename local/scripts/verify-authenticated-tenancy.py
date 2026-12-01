@@ -1040,6 +1040,23 @@ def run() -> None:
             f"The persisted tenant role catalogue is missing system roles: {expected_system_roles - baseline_codes!r}"
         )
 
+    for baseline_role in baseline_roles:
+        if baseline_role.get("isSystem") is not True:
+            continue
+        baseline_grants = set(baseline_role.get("permissionCodes", []))
+        unexpected = baseline_grants.intersection({
+            "medication.catalogue.read",
+            "medication.catalogue.manage",
+            "prescription.read",
+            "prescription.manage",
+            "prescription.sign",
+            "prescription.cancel",
+        })
+        if unexpected:
+            raise AssertionError(
+                f"Baseline system role {baseline_role.get('code')!r} unexpectedly includes prescription grants: {sorted(unexpected)!r}"
+            )
+
     # The six prescription/catalogue API grants are explicit custom-role
     # permissions only. The verified doctor's clinical signing/cancellation
     # privileges are seeded independently below and never inferred from roles.
@@ -2335,11 +2352,9 @@ def run() -> None:
         if context is None or context.get("role") != role:
             raise AssertionError(f"Expected persisted {role} context for tenant A; received {role_contexts!r}")
         permissions = set(context.get("permissions", []))
-        unexpected_prescription_grants = permissions.intersection(prescription_permission_codes)
-        if unexpected_prescription_grants:
-            raise AssertionError(
-                f"{role} unexpectedly received OPD prescription permissions: {sorted(unexpected_prescription_grants)!r}"
-            )
+        # Context permissions include the explicitly assigned custom roles
+        # created above; baseline role grants are asserted from the role
+        # catalogue itself, separately from these effective user contexts.
         missing = expected_role_permissions[role] - permissions
         if missing:
             raise AssertionError(f"{role} is missing expected persisted permissions: {sorted(missing)!r}")
