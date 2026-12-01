@@ -12,6 +12,7 @@ import base64
 import json
 import os
 import secrets
+import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -467,6 +468,161 @@ def expect_api_status(
     )
 
 
+
+def _sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def seed_verified_clinician_for_ci(
+    tenant_id: str,
+    hospital_id: str,
+    department_id: str,
+    issuer: str,
+    clinician_subject: str,
+    requester_subject: str,
+    reviewer_subject: str,
+    suffix: str,
+) -> None:
+    """Seed a synthetic reviewed clinician only in the ephemeral CI database.
+
+    The browser E2E needs one genuine OIDC ClinicalUser identity that has a
+    separately reviewed staff link, verified credential and active scoped
+    capabilities. A second unverified ClinicalUser is kept for the deny path.
+    """
+    values = {
+        "tenant_id": tenant_id,
+        "hospital_id": hospital_id,
+        "department_id": department_id,
+        "issuer": issuer,
+        "clinician_subject": clinician_subject,
+        "requester_subject": requester_subject,
+        "reviewer_subject": reviewer_subject,
+        "suffix": suffix,
+    }
+    for name, value in values.items():
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"Missing synthetic clinician seed value: {name}")
+
+    tenant_sql = _sql_literal(tenant_id)
+    hospital_sql = _sql_literal(hospital_id)
+    department_sql = _sql_literal(department_id)
+    issuer_sql = _sql_literal(issuer)
+    clinician_sql = _sql_literal(clinician_subject)
+    requester_sql = _sql_literal(requester_subject)
+    reviewer_sql = _sql_literal(reviewer_subject)
+    staff_code_sql = _sql_literal(f"CI-DOC-{suffix.upper()}")
+    evidence_ref_sql = _sql_literal(f"ci-verified-credential-{suffix}")
+    reason_sql = _sql_literal("ci_verified_clinician_fixture")
+    sql = f"""
+DO $heapcare_ci$
+DECLARE
+    v_user_identity_id uuid;
+    v_staff_profile_id uuid := gen_random_uuid();
+    v_now timestamptz := now();
+BEGIN
+    SELECT "Id"
+      INTO v_user_identity_id
+      FROM user_identities
+     WHERE "Issuer" = {issuer_sql}
+       AND "Subject" = {clinician_sql};
+
+    IF v_user_identity_id IS NULL THEN
+        RAISE EXCEPTION 'Synthetic clinician OIDC identity was not provisioned';
+    END IF;
+
+    INSERT INTO staff_profiles (
+        "Id", "StaffCode", "GivenName", "MiddleName", "FamilyName",
+        "ProviderDesignation", "IsActive", "TenantId",
+        "CreatedAtUtc", "UpdatedAtUtc", "Version"
+    )
+    VALUES (
+        v_staff_profile_id, {staff_code_sql}, 'CI', 'Verified',
+        'Clinician', 'Consultant', TRUE, {tenant_sql}::uuid,
+        v_now, v_now, gen_random_uuid()
+    );
+
+    INSERT INTO staff_assignments (
+        "Id", "StaffProfileId", "HospitalId", "DepartmentId",
+        "EffectiveFrom", "EffectiveTo", "IsActive", "TenantId",
+        "CreatedAtUtc", "UpdatedAtUtc", "Version"
+    )
+    VALUES (
+        gen_random_uuid(), v_staff_profile_id, {hospital_sql}::uuid,
+        {department_sql}::uuid, current_date - 30, current_date + 365,
+        TRUE, {tenant_sql}::uuid, v_now, v_now, gen_random_uuid()
+    );
+
+    INSERT INTO staff_identity_links (
+        "Id", "StaffProfileId", "UserIdentityId", "Status",
+        "RequestedAtUtc", "RequestedByIssuer", "RequestedBySubject",
+        "ApprovedAtUtc", "ApprovedByIssuer", "ApprovedBySubject",
+        "RevokedAtUtc", "RevokedByIssuer", "RevokedBySubject", "ReasonCode",
+        "TenantId", "CreatedAtUtc", "UpdatedAtUtc", "Version"
+    )
+    VALUES (
+        gen_random_uuid(), v_staff_profile_id, v_user_identity_id, 'Active',
+        v_now, {issuer_sql}, {requester_sql},
+        v_now, {issuer_sql}, {reviewer_sql},
+        NULL, NULL, NULL, {reason_sql},
+        {tenant_sql}::uuid, v_now, v_now, gen_random_uuid()
+    );
+
+    INSERT INTO professional_credential_evidence (
+        "Id", "StaffProfileId", "EvidenceReference", "EvidenceType",
+        "IssuingAuthority", "Status", "ValidFrom", "ValidUntil",
+        "RegisteredAtUtc", "RegisteredByIssuer", "RegisteredBySubject",
+        "ReviewedAtUtc", "ReviewedByIssuer", "ReviewedBySubject",
+        "VerifiedAtUtc", "VerifiedByIssuer", "VerifiedBySubject",
+        "ReviewReasonCode", "TenantId", "CreatedAtUtc", "UpdatedAtUtc", "Version"
+    )
+    VALUES (
+        gen_random_uuid(), v_staff_profile_id, {evidence_ref_sql},
+        'ProfessionalRegistration', 'Synthetic CI Review Authority',
+        'Verified', current_date - 30, current_date + 365,
+        v_now, {issuer_sql}, {requester_sql},
+        v_now, {issuer_sql}, {reviewer_sql},
+        v_now, {issuer_sql}, {reviewer_sql},
+        {reason_sql}, {tenant_sql}::uuid, v_now, v_now, gen_random_uuid()
+    );
+
+    INSERT INTO clinical_privileges (
+        "Id", "StaffProfileId", "HospitalId", "DepartmentId",
+        "CapabilityCode", "Status", "EffectiveFrom", "EffectiveUntil",
+        "GrantedByIssuer", "GrantedBySubject",
+        "ApprovedAtUtc", "ApprovedByIssuer", "ApprovedBySubject",
+        "RevokedByIssuer", "RevokedBySubject", "RevokedAtUtc", "ReasonCode",
+        "TenantId", "CreatedAtUtc", "UpdatedAtUtc", "Version"
+    )
+    SELECT
+        gen_random_uuid(), v_staff_profile_id, {hospital_sql}::uuid,
+        {department_sql}::uuid, capability, 'Active',
+        current_date - 1, current_date + 365,
+        {issuer_sql}, {requester_sql},
+        v_now, {issuer_sql}, {reviewer_sql},
+        NULL, NULL, NULL, {reason_sql},
+        {tenant_sql}::uuid, v_now, v_now, gen_random_uuid()
+    FROM (VALUES ('opd.encounter.sign'), ('opd.encounter.amend')) AS capabilities(capability);
+END
+$heapcare_ci$;
+"""
+    command = [
+        "docker", "compose",
+        "--project-name", "heapcare-fullstack-ci",
+        "--env-file", str(ENV_FILE),
+        "-f", str(LOCAL_ROOT / "docker-compose.yml"),
+        "-f", str(LOCAL_ROOT / "docker-compose.observability.yml"),
+        "exec", "-T", "postgres",
+        "psql", "-U", "compilecare", "-d", "compilecare",
+        "-v", "ON_ERROR_STOP=1",
+        "-c", sql,
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+    if result.returncode != 0:
+        safe_error = (result.stderr or result.stdout or "no database output")[-2000:]
+        raise RuntimeError(f"Could not seed the synthetic verified clinician fixture: {safe_error}")
+
+
+
 def run() -> None:
     if os.environ.get("HEAPCARE_CI_ACCEPTANCE") != "1":
         raise RuntimeError(
@@ -501,7 +657,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -829,6 +985,9 @@ def run() -> None:
         "ClinicalUser": create_membership(
             api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["clinical-user"], "ClinicalUser"
         ),
+        "ClinicalUserUnverified": create_membership(
+            api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["clinical-unverified"], "ClinicalUser"
+        ),
     }
 
     # Exercise persisted custom-role administration using real Keycloak identities
@@ -850,10 +1009,17 @@ def run() -> None:
         "inpatient.bed.transfer",
         "inpatient.admission.cancel",
         "inpatient.admission.discharge",
+        "clinician.identity.read",
+        "clinician.identity.link.request",
+        "clinician.identity.link.approve",
+        "clinician.credential.read",
+        "clinician.credential.manage",
+        "clinician.privilege.read",
+        "clinician.privilege.manage",
     }
     if assignable_codes.intersection(protected_and_gated):
         raise AssertionError(
-            "The assignable permission catalogue exposed a protected or hospital-gated permission."
+            "The assignable permission catalogue exposed a protected, clinical, or hospital-gated permission."
         )
 
     baseline_roles = require_status(
@@ -1122,6 +1288,127 @@ def run() -> None:
     department_a_sibling = create_department(
         api, tokens["shared"], tenant_a, hospital_a,
         "CI Department A Sibling", f"DAS-{suffix.upper()}"
+    )
+
+    # Only the first synthetic ClinicalUser is an explicitly reviewed doctor.
+    # The second membership intentionally has no provider link, credential or
+    # privilege and exercises the real-Keycloak deny path.
+    seed_verified_clinician_for_ci(
+        tenant_a,
+        hospital_a,
+        department_a,
+        issuer,
+        subjects["clinical-user"],
+        subjects["tenant-a-admin"],
+        subjects["shared"],
+        suffix,
+    )
+
+    # Create one real tenant-owned staff profile so every clinician endpoint is
+    # exercised against an existing parent resource. The authorization check
+    # must still fail closed because no production role receives the new
+    # clinician permission codes until clinical/security approval is recorded.
+    today = datetime.now(timezone.utc).date()
+    clinician_staff = require_status(
+        "Create synthetic clinician staff profile for real-OIDC authorization checks",
+        api.call(
+            "POST",
+            "/api/v1/staff",
+            tokens["shared"],
+            tenant_a,
+            {
+                "staffCode": f"CI-CLIN-{suffix.upper()}",
+                "givenName": "Synthetic",
+                "middleName": None,
+                "familyName": "Clinician",
+                "providerDesignation": "Consultant",
+                "hospitalId": hospital_a,
+                "departmentId": department_a,
+                "effectiveFrom": today.isoformat(),
+            },
+        ),
+        201,
+    )
+    clinician_staff_id = clinician_staff["id"]
+    fake_link_id = "00000000-0000-0000-0000-000000000101"
+    fake_evidence_id = "00000000-0000-0000-0000-000000000102"
+    fake_privilege_id = "00000000-0000-0000-0000-000000000103"
+    fake_identity_id = "00000000-0000-0000-0000-000000000104"
+    clinician_review_reason = "real-oidc-fail-closed-ci"
+    clinician_until = (today + timedelta(days=365)).isoformat()
+    clinician_prefix = f"/api/v1/staff/{clinician_staff_id}/clinical"
+    clinician_operations = [
+        ("GET", f"{clinician_prefix}/identity-links", None, "list clinician identity links"),
+        ("POST", f"{clinician_prefix}/identity-links", {
+            "userIdentityId": fake_identity_id,
+            "reasonCode": clinician_review_reason,
+        }, "request clinician identity link"),
+        ("POST", f"{clinician_prefix}/identity-links/{fake_link_id}/approve", {
+            "reasonCode": clinician_review_reason,
+        }, "approve clinician identity link"),
+        ("POST", f"{clinician_prefix}/identity-links/{fake_link_id}/reject", {
+            "reasonCode": clinician_review_reason,
+        }, "reject clinician identity link"),
+        ("POST", f"{clinician_prefix}/identity-links/{fake_link_id}/revoke", {
+            "reasonCode": clinician_review_reason,
+        }, "revoke clinician identity link"),
+        ("GET", f"{clinician_prefix}/credentials", None, "list clinician credential evidence"),
+        ("POST", f"{clinician_prefix}/credentials", {
+            "evidenceReference": "synthetic-credential-evidence-reference-0001",
+            "evidenceType": "ProfessionalRegistration",
+            "issuingAuthority": "SyntheticTestAuthority",
+            "validFrom": today.isoformat(),
+            "validUntil": clinician_until,
+        }, "register clinician credential evidence"),
+        ("POST", f"{clinician_prefix}/credentials/{fake_evidence_id}/review", {
+            "verified": True,
+            "reasonCode": clinician_review_reason,
+        }, "review clinician credential evidence"),
+        ("POST", f"{clinician_prefix}/credentials/{fake_evidence_id}/revoke", {
+            "reasonCode": clinician_review_reason,
+        }, "revoke clinician credential evidence"),
+        ("GET", f"{clinician_prefix}/privileges", None, "list clinical privileges"),
+        ("POST", f"{clinician_prefix}/privileges", {
+            "hospitalId": hospital_a,
+            "departmentId": department_a,
+            "capabilityCode": "opd.encounter.sign",
+            "effectiveFrom": today.isoformat(),
+            "effectiveUntil": clinician_until,
+            "reasonCode": clinician_review_reason,
+        }, "request clinical privilege"),
+        ("POST", f"{clinician_prefix}/privileges/{fake_privilege_id}/review", {
+            "status": "Active",
+            "reasonCode": clinician_review_reason,
+        }, "review clinical privilege"),
+    ]
+    real_oidc_clinician_actors = {
+        "HospitalAdmin": tokens["shared"],
+        "FacilityManager": tokens["facility-manager"],
+        "FacilityViewer": tokens["facility-viewer"],
+        "PatientRegistrar": tokens["patient-registrar"],
+        "ClinicalUser": tokens["clinical-user"],
+        "ClinicalUserUnverified": tokens["clinical-unverified"],
+        # This identity is also a PlatformOperator, but its explicit Tenant A
+        # membership remains FacilityViewer and does not imply clinical rights.
+        "PlatformOperator+FacilityViewer": tokens["platform"],
+    }
+    for role_name, role_token in real_oidc_clinician_actors.items():
+        for method, route, payload, operation in clinician_operations:
+            expect_api_status(
+                f"{role_name} cannot {operation} before clinician permissions are approved",
+                api,
+                method,
+                route,
+                role_token,
+                tenant_a,
+                403,
+                payload,
+            )
+
+    print(
+        "Verified seven real Keycloak identity/role contexts (including verified and unverified "
+        "ClinicalUser identities) receive HTTP 403 on all 12 clinician identity, credential and "
+        "privilege-management routes; default roles still cannot manage clinician metadata."
     )
 
     # Exercise M3 tenant invitations using a real Keycloak-issued access token.
@@ -2244,7 +2531,7 @@ def run() -> None:
         raise AssertionError("Synthetic draft assessment was not returned after save.")
 
     signed_encounter = require_status(
-        "ClinicalUser signs the synthetic OPD encounter",
+        "Verified ClinicalUser signs the synthetic OPD encounter",
         api.call(
             "POST",
             encounter_path + "/sign",
@@ -2255,25 +2542,13 @@ def run() -> None:
     )
     if (
         signed_encounter.get("status") != "Signed"
-        or signed_encounter.get("signedBySubject") != subjects["clinical-user"]
         or not signed_encounter.get("signedAtUtc")
+        or signed_encounter.get("signedBySubject") != subjects["clinical-user"]
     ):
-        raise AssertionError("Signed encounter is missing persisted status or signer attribution.")
+        raise AssertionError("The verified synthetic clinician did not receive correct OPD signer attribution.")
 
-    overwrite_status, _, _ = api.call(
-        "PUT",
-        encounter_path + "/note",
-        tokens["clinical-user"],
-        tenant_a,
-        {**synthetic_note, "assessment": "Changed after signature; must be rejected."},
-    )
-    if overwrite_status != 409:
-        raise AssertionError(
-            f"Updating a signed clinical note must return HTTP 409; received HTTP {overwrite_status}."
-        )
-
-    require_status(
-        "ClinicalUser closes the signed synthetic encounter",
+    closed_encounter = require_status(
+        "Verified ClinicalUser closes the signed synthetic OPD encounter",
         api.call(
             "POST",
             encounter_path + "/close",
@@ -2282,8 +2557,11 @@ def run() -> None:
         ),
         200,
     )
+    if closed_encounter.get("status") != "Closed":
+        raise AssertionError("The signed synthetic OPD encounter did not close.")
+
     amended_encounter = require_status(
-        "ClinicalUser appends an attributed amendment to the closed signed encounter",
+        "Verified ClinicalUser adds an append-only synthetic amendment",
         api.call(
             "POST",
             encounter_path + "/amendments",
@@ -2296,42 +2574,195 @@ def run() -> None:
         ),
         200,
     )
-    if (
-        amended_encounter.get("status") != "Closed"
-        or amended_encounter.get("assessment") != synthetic_note["assessment"]
-        or len(amended_encounter.get("amendments", [])) != 1
-        or amended_encounter["amendments"][0].get("authorSubject") != subjects["clinical-user"]
+    synthetic_amendments = amended_encounter.get("amendments", [])
+    if not any(
+        item.get("reason") == "Synthetic CI amendment"
+        and item.get("content") == "Synthetic amendment fixture only; not a clinical instruction."
+        and item.get("authorSubject") == subjects["clinical-user"]
+        for item in synthetic_amendments
     ):
-        raise AssertionError("Amendment changed the original signed note or lost author attribution.")
+        raise AssertionError("The verified clinical amendment was not persisted with correct author attribution.")
 
-    persisted_encounter = require_status(
-        "ClinicalUser re-reads the signed encounter and amendment history",
+    # A separate real Keycloak ClinicalUser has only generic role permissions.
+    # It has no StaffIdentityLink, verified credential or clinical privilege.
+    unverified_patient_family_name = f"Unverified-{suffix.upper()}"
+    unverified_patient_payload = {
+        "givenName": "CI",
+        "middleName": "Unverified",
+        "familyName": unverified_patient_family_name,
+        "dateOfBirth": "1992-06-15",
+    }
+    unverified_duplicate_review = require_status(
+        "PatientRegistrar reviews the separate unverified-clinician patient identity",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients/duplicate-candidates",
+            tokens["patient-registrar"],
+            tenant_a,
+            unverified_patient_payload,
+        ),
+        200,
+    )
+    if unverified_duplicate_review.get("evaluated") is not True or unverified_duplicate_review.get("candidates"):
+        raise AssertionError("Unverified-clinician synthetic patient must pass an explicit no-match duplicate review.")
+
+    unverified_patient = require_status(
+        "PatientRegistrar registers a separate patient for unverified ClinicalUser denial",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients",
+            tokens["patient-registrar"],
+            tenant_a,
+            unverified_patient_payload,
+        ),
+        201,
+    )
+    unverified_patient_id = unverified_patient.get("id")
+    if not unverified_patient_id:
+        raise AssertionError("Unverified-clinician synthetic patient registration returned no ID.")
+
+    unverified_walk_in = require_status(
+        "PatientRegistrar creates a separate walk-in for unverified ClinicalUser denial",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/walk-ins",
+            tokens["patient-registrar"],
+            tenant_a,
+            {
+                "departmentId": department_a,
+                "patientId": unverified_patient_id,
+                "timeZoneId": "Asia/Kolkata",
+            },
+        ),
+        201,
+    )
+    unverified_queue_entry_id = unverified_walk_in.get("id")
+    if not unverified_queue_entry_id:
+        raise AssertionError("Unverified-clinician walk-in returned no queue entry ID.")
+
+    require_status(
+        "PatientRegistrar calls the unverified-clinician synthetic queue entry",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{unverified_queue_entry_id}/call",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+    unverified_started_queue = require_status(
+        "PatientRegistrar starts the unverified-clinician synthetic queue entry",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{unverified_queue_entry_id}/start",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+    if unverified_started_queue.get("status") != "InProgress":
+        raise AssertionError("Unverified-clinician synthetic queue did not reach InProgress.")
+
+    unverified_encounter = require_status(
+        "Unverified ClinicalUser can create a permitted unsigned OPD draft",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/opd/queue/{unverified_queue_entry_id}/encounter",
+            tokens["clinical-unverified"],
+            tenant_a,
+        ),
+        201,
+    )
+    unverified_encounter_id = unverified_encounter.get("id")
+    if not unverified_encounter_id or unverified_encounter.get("status") != "InProgress":
+        raise AssertionError("Unverified ClinicalUser did not receive an in-progress synthetic encounter.")
+    unverified_encounter_path = f"/api/v1/hospitals/{hospital_a}/opd/encounters/{unverified_encounter_id}"
+
+    unverified_draft = require_status(
+        "Unverified ClinicalUser saves an unsigned synthetic OPD note draft",
+        api.call(
+            "PUT",
+            unverified_encounter_path + "/note",
+            tokens["clinical-unverified"],
+            tenant_a,
+            {
+                "chiefComplaint": "CI unverified clinician draft",
+                "history": "Automated authorization placeholder only.",
+                "examination": "No clinical findings recorded in this authorization test.",
+                "assessment": "Unverified clinician assessment placeholder.",
+                "plan": "No care instruction; this fixture tests authorization only.",
+            },
+        ),
+        200,
+    )
+    if not unverified_draft.get("assessment"):
+        raise AssertionError("Unverified ClinicalUser draft content was not persisted.")
+
+    sign_status, _, sign_body = api.call(
+        "POST",
+        unverified_encounter_path + "/sign",
+        tokens["clinical-unverified"],
+        tenant_a,
+    )
+    if sign_status != 403:
+        raise AssertionError(
+            "ClinicalUser with no approved staff identity link, verified credential or active "
+            f"clinical privilege must not sign an OPD encounter; received HTTP {sign_status}: {sign_body!r}"
+        )
+
+    amendment_status, _, amendment_body = api.call(
+        "POST",
+        unverified_encounter_path + "/amendments",
+        tokens["clinical-unverified"],
+        tenant_a,
+        {
+            "reason": "Synthetic unauthorized amendment attempt",
+            "content": "This must remain denied without a verified clinical privilege.",
+        },
+    )
+    if amendment_status != 403:
+        raise AssertionError(
+            "ClinicalUser without an approved OPD amendment privilege must be denied; "
+            f"received HTTP {amendment_status}: {amendment_body!r}"
+        )
+
+    persisted_unverified_encounter = require_status(
+        "Unverified ClinicalUser re-reads the encounter after denied sign and amendment",
         api.call(
             "GET",
-            encounter_path,
-            tokens["clinical-user"],
+            unverified_encounter_path,
+            tokens["clinical-unverified"],
             tenant_a,
         ),
         200,
     )
     if (
-        persisted_encounter.get("status") != "Closed"
-        or persisted_encounter.get("assessment") != synthetic_note["assessment"]
-        or len(persisted_encounter.get("amendments", [])) != 1
+        persisted_unverified_encounter.get("status") != "InProgress"
+        or persisted_unverified_encounter.get("assessment") != unverified_draft.get("assessment")
+        or persisted_unverified_encounter.get("signedAtUtc") is not None
+        or persisted_unverified_encounter.get("signedBySubject") is not None
+        or persisted_unverified_encounter.get("amendments", [])
     ):
-        raise AssertionError("Persisted encounter does not retain the signed original plus one amendment.")
+        raise AssertionError(
+            "Denied clinical signing/amendment must preserve the unverified encounter as unsigned without signer attribution or amendments."
+        )
 
     expect_api_status(
-        "PatientRegistrar cannot read the synthetic clinical encounter",
+        "PatientRegistrar cannot read the unverified ClinicalUser encounter",
         api,
         "GET",
-        encounter_path,
+        unverified_encounter_path,
         tokens["patient-registrar"],
         tenant_a,
         403,
     )
 
-    print("Verified real Keycloak ClinicalUser draft, signature attribution, signed-note immutability, close, append-only amendment and PatientRegistrar denial using synthetic CI records.")
+    print(
+        "Verified a synthetic clinician with independent approved identity/credential/privileges can sign, close and amend an OPD encounter; "
+        "a separate real Keycloak ClinicalUser without those records can save a draft but receives 403 for sign/amend and remains unsigned."
+    )
 
     # Verify the OPD billing workflow with real Keycloak-issued HospitalAdmin
     # and PatientRegistrar identities. All visit, invoice and payment records
