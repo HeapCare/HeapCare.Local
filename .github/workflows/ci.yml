@@ -745,6 +745,70 @@ jobs:
               e2e-real/real-keycloak-authenticated-accessibility.spec.ts
           done
 
+      - name: Generate run-specific PASSED QA evidence note
+        if: success()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          local_ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-unknown}}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md <<EOF
+          # OPD e-prescription — real-Keycloak acceptance
+
+          **Status:** PASSED
+          **Date:** 1 December 2026
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local branch:** ${local_ref}
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          ## Passed acceptance
+
+          - Nine-service Docker Compose stack and API telemetry verification.
+          - Real Keycloak-issued identities and persisted multi-tenant workflows.
+          - PostgreSQL logical backup/restore smoke test. This is not provider PITR or a production disaster-recovery drill.
+          - Chromium real-Keycloak Authorization Code + PKCE browser acceptance, including the verified clinician's encounter-bound prescription composer lifecycle.
+          - Firefox and WebKit authenticated six-role accessibility baseline.
+          - Run-specific HTML reports and screenshots for Chromium, Firefox and WebKit are included in this artifact.
+          - Isolated Compose services, CI-only secrets and volumes were removed.
+
+          ## Safety boundary
+
+          Synthetic test identities, patients, encounters and medication catalogue entries only. This verifies the controlled draft/sign/cancel/reissue and pending pharmacy outbox foundation only. It does not claim pharmacy acknowledgement, dispensing, stock deduction, controlled-drug processing, medication administration (MAR), refill, billing/reimbursement, national formulary integration, clinical appropriateness, clinical/pharmacy sign-off, regulatory certification or production readiness.
+          EOF
+
+      - name: Generate run-specific FAILED QA evidence note
+        if: failure()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          local_ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-unknown}}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md <<EOF
+          # OPD e-prescription — real-Keycloak acceptance
+
+          **Status:** FAILED / INCOMPLETE — NOT RELEASE ACCEPTANCE
+          **Date:** 1 December 2026
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local branch:** ${local_ref}
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          The acceptance workflow did not complete successfully. Use the linked run logs, browser HTML reports, screenshots and failure diagnostics to identify the failed stage. Do not treat this artifact as evidence of a passing release gate.
+
+          Synthetic test identities, patients, encounters and medication catalogue entries only. No production readiness or clinical/pharmacy approval is implied.
+          EOF
+
       - name: Upload real-OIDC HTML reports, screenshots and QA notes
         if: always()
         uses: actions/upload-artifact@v4
