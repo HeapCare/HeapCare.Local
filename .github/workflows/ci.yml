@@ -400,9 +400,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Web
-          # A manual dispatch can pin a Web feature branch for the same isolated
-          # OIDC, role, accessibility and browser workflow matrix.
-          ref: ${{ github.event.inputs.web_ref || 'main' }}
+          # The e-prescription acceptance PR runs the real browser composer against its Web candidate.
+          # Other Local PRs/main runs use Web main; manual dispatch can pin an exact ref.
+          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && 'feat/opd-prescription-composer') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && 'feat/opd-prescription-composer') || 'main' }}
           path: HeapCare.Web
 
       - uses: actions/checkout@v4
