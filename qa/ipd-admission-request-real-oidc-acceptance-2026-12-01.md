@@ -56,3 +56,24 @@ All identities, patient records, OPD encounters and IPD requests are synthetic a
 ## Delegation guard correction
 
 The request and approval permissions remain absent from the baseline system roles. Their custom roles may be created and assigned only by an active tenant-wide `HospitalAdmin` assignment that holds `membership.manage`. The target assignment scope is still limited by the administrator's effective `membership.manage` scopes. Ordinary permissions mixed into a custom role must also be held by that same HospitalAdmin assignment. Restricted custom membership delegators remain unable to create or assign the two IPD permissions. The service's independent verified-clinician `ipd.admission.request` capability check remains mandatory for request submission.
+
+
+## Final validation result — PASS
+
+The corrected exact API head `167b813515063a79799b606b992610aa0e6ad830` passed all required checks:
+
+- API CI: [#46607717262](https://github.com/HeapCare/HeapCare.Api/actions/runs/46607717262) — passed.
+- PostgreSQL migration rehearsal: [#46607717253](https://github.com/HeapCare/HeapCare.Api/actions/runs/46607717253) — passed.
+- Docker integration verification: [#46607717234](https://github.com/HeapCare/HeapCare.Api/actions/runs/46607717234) — passed.
+- Local full nine-service real-Keycloak acceptance: [#46608817983](https://github.com/HeapCare/HeapCare.Local/actions/runs/46608817983) — passed.
+- Companion Local tooling/Compose/telemetry validation: [#46608809539](https://github.com/HeapCare/HeapCare.Local/actions/runs/46608809539) — passed.
+
+The successful full-stack log records the IPD acceptance as passed: a department-scoped verified clinician submitted the request, a separate hospital-scoped coordinator approved it, self-approval and permission-boundary bypasses were denied, approval replay returned the same episode, the audit trail showed the expected actors, PostgreSQL contained exactly one linked admission and zero bed placements.
+
+The same run completed 15 Chromium real-OIDC browser tests (15 passed), and Firefox/WebKit authenticated accessibility baselines (6 passed and 1 expected skip per browser). It also confirmed the clinician signing positive and negative paths, invitation/role-assignment authorization, logical PostgreSQL backup/restore smoke (44 tables restored with matching row counts), and end-to-end telemetry. This is not a production DR/PITR drill or manual WCAG sign-off.
+
+## Merge sequencing
+
+- API PR #189 remains the shared clinician authorization foundation and must merge first.
+- API PR #190 is green and ready for review but remains stacked on #189. Retarget/rebase it onto `main` only after #189 merges, then rerun all exact-head checks.
+- Local PR #67 contains the feature-specific real-OIDC acceptance and must remain unmerged until the matching API implementation reaches `main`; it currently pins the API feature branch for pre-merge validation.
