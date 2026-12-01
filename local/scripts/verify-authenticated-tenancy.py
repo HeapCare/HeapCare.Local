@@ -601,7 +601,7 @@ BEGIN
         v_now, {issuer_sql}, {reviewer_sql},
         NULL, NULL, NULL, {reason_sql},
         {tenant_sql}::uuid, v_now, v_now, gen_random_uuid()
-    FROM (VALUES ('opd.encounter.sign'), ('opd.encounter.amend'), ('opd.prescription.sign'), ('opd.prescription.cancel')) AS capabilities(capability);
+    FROM (VALUES ('opd.encounter.sign'), ('opd.encounter.amend'), ('opd.prescription.sign'), ('opd.prescription.cancel'), ('ipd.admission.request')) AS capabilities(capability);
 END
 $heapcare_ci$;
 """
@@ -657,7 +657,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
