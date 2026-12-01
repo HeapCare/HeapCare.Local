@@ -657,7 +657,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-reviewer")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -1720,9 +1720,17 @@ def run() -> None:
             f"Clinician governance custom role returned an unexpected representation: {clinician_governance_role!r}"
         )
 
+    clinician_reviewer_membership_id = create_membership(
+        api,
+        tokens["tenant-a-admin"],
+        tenant_a,
+        issuer,
+        subjects["clinician-reviewer"],
+        "FacilityViewer",
+    )
     for membership_id, identity_name in (
         (membership_a, "shared"),
-        (tenant_a_admin_membership_id, "tenant-a-admin"),
+        (clinician_reviewer_membership_id, "clinician-reviewer"),
     ):
         assignment = require_status(
             f"Assign clinician governance custom role to independent {identity_name} reviewer",
