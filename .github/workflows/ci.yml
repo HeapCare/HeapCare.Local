@@ -426,6 +426,26 @@ jobs:
             git -C "$checkout" log -1 --format='%H %s'
           done
 
+      - name: Verify the scoped-role user-context contract in selected API checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          contracts="HeapCare.Api/src/HeapCare.Application/Tenancy/TenantMembershipContracts.cs"
+          endpoint="HeapCare.Api/src/HeapCare.Api/Endpoints/UserContextEndpoints.cs"
+          grep -Fq 'IReadOnlyList<TenantRoleAssignmentAuthorization>? RoleAssignments = null' "$contracts"
+          grep -Fq 'item.RoleAssignments ?? Array.Empty<TenantRoleAssignmentAuthorization>()' "$endpoint"
+          grep -Fq 'RoleAssignments);' "$endpoint"
+          echo "The selected API checkout exposes active scoped role assignments in the authenticated tenant-context response."
+
+      - name: Verify the Web browser acceptance searches the hospital catalogue API
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          browser_test="HeapCare.Web/e2e-real/real-keycloak-pkce.spec.ts"
+          grep -Fq 'url.pathname.includes("/medications/catalogue")' "$browser_test"
+          grep -Fq 'prescription-catalogue-search' "$browser_test"
+          echo "The selected Web checkout exercises the actual hospital catalogue search route."
+
       - name: Verify the invitation API migration is present
         shell: bash
         run: |
