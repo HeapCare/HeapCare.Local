@@ -393,9 +393,8 @@ jobs:
           repository: HeapCare/HeapCare.Api
           # Pull requests and normal main runs default to main. A manual dispatch
           # can pin an API feature branch for pre-merge real-Keycloak acceptance.
-          # The e-prescription acceptance PR pins the API to the committed prescription feature branch.
-          # Other Local PRs and normal main runs continue to exercise the merged API by default.
-          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && 'feat/opd-eprescription-lifecycle-main') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && 'feat/opd-eprescription-lifecycle-main') || 'main' }}
+          # Validate against the merged API main by default; manual dispatch can still pin an exact candidate ref.
+          ref: ${{ github.event.inputs.api_ref || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
@@ -447,7 +446,6 @@ jobs:
           echo "Clinician identity/credential/privilege migrations are present in the exact API checkout."
 
       - name: Verify OPD e-prescription migration is present on the feature acceptance ref
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' || github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201'
         shell: bash
         run: |
           set -Eeuo pipefail
