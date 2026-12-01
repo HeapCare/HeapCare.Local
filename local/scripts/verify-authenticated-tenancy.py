@@ -2335,6 +2335,11 @@ def run() -> None:
         if context is None or context.get("role") != role:
             raise AssertionError(f"Expected persisted {role} context for tenant A; received {role_contexts!r}")
         permissions = set(context.get("permissions", []))
+        unexpected_prescription_grants = permissions.intersection(prescription_permission_codes)
+        if unexpected_prescription_grants:
+            raise AssertionError(
+                f"{role} unexpectedly received OPD prescription permissions: {sorted(unexpected_prescription_grants)!r}"
+            )
         missing = expected_role_permissions[role] - permissions
         if missing:
             raise AssertionError(f"{role} is missing expected persisted permissions: {sorted(missing)!r}")
@@ -2891,6 +2896,136 @@ def run() -> None:
         "a separate real Keycloak ClinicalUser without those records can save a draft but receives 403 for sign/amend and remains unsigned."
     )
 
+    # Prescriptions may be drafted only against an InProgress or Signed OPD
+    # encounter. Create a separate synthetic visit and leave it Signed (not
+    # Closed) so this scenario exercises the actual API lifecycle invariant.
+    prescription_patient_payload = {
+        "givenName": "CI",
+        "middleName": "Synthetic",
+        "familyName": f"Prescription-{suffix.upper()}",
+        "dateOfBirth": "1993-07-18",
+    }
+    prescription_patient_review = require_status(
+        "PatientRegistrar reviews the separate synthetic prescription patient",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients/duplicate-candidates",
+            tokens["patient-registrar"],
+            tenant_a,
+            prescription_patient_payload,
+        ),
+        200,
+    )
+    if prescription_patient_review.get("evaluated") is not True or prescription_patient_review.get("candidates"):
+        raise AssertionError("Synthetic prescription patient did not pass duplicate review.")
+
+    prescription_patient = require_status(
+        "PatientRegistrar registers the separate synthetic prescription patient",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients",
+            tokens["patient-registrar"],
+            tenant_a,
+            prescription_patient_payload,
+        ),
+        201,
+    )
+    prescription_patient_id = prescription_patient.get("id")
+    if not prescription_patient_id:
+        raise AssertionError("Synthetic prescription patient registration returned no ID.")
+
+    prescription_walk_in = require_status(
+        "PatientRegistrar creates an in-progress OPD visit for prescription acceptance",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/walk-ins",
+            tokens["patient-registrar"],
+            tenant_a,
+            {
+                "departmentId": department_a,
+                "patientId": prescription_patient_id,
+                "timeZoneId": "Asia/Kolkata",
+            },
+        ),
+        201,
+    )
+    prescription_queue_id = prescription_walk_in.get("id")
+    if not prescription_queue_id:
+        raise AssertionError("Synthetic prescription visit returned no queue entry ID.")
+
+    require_status(
+        "PatientRegistrar calls the prescription acceptance queue entry",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{prescription_queue_id}/call",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+    require_status(
+        "PatientRegistrar starts the prescription acceptance consultation",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{prescription_queue_id}/start",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+
+    prescription_encounter = require_status(
+        "Verified clinician creates the separate prescription OPD encounter",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/opd/queue/{prescription_queue_id}/encounter",
+            tokens["clinical-user"],
+            tenant_a,
+        ),
+        201,
+    )
+    prescription_encounter_id = prescription_encounter.get("id")
+    if (
+        not prescription_encounter_id
+        or prescription_encounter.get("status") != "InProgress"
+        or prescription_encounter.get("patientId") != prescription_patient_id
+        or prescription_encounter.get("createdBySubject") != subjects["clinical-user"]
+    ):
+        raise AssertionError("Separate prescription encounter did not retain patient and clinician attribution.")
+
+    prescription_encounter_path = f"/api/v1/hospitals/{hospital_a}/opd/encounters/{prescription_encounter_id}"
+    require_status(
+        "Verified clinician saves a synthetic prescription encounter note",
+        api.call(
+            "PUT",
+            prescription_encounter_path + "/note",
+            tokens["clinical-user"],
+            tenant_a,
+            {
+                "chiefComplaint": "Synthetic prescription acceptance fixture",
+                "history": "Synthetic CI placeholder only.",
+                "examination": "No clinical findings; authorization fixture only.",
+                "assessment": "Synthetic CI assessment placeholder.",
+                "plan": "No care instruction; prescription API acceptance only.",
+            },
+        ),
+        200,
+    )
+    prescription_signed_encounter = require_status(
+        "Verified clinician signs the separate prescription encounter",
+        api.call(
+            "POST",
+            prescription_encounter_path + "/sign",
+            tokens["clinical-user"],
+            tenant_a,
+        ),
+        200,
+    )
+    if prescription_signed_encounter.get("status") != "Signed":
+        raise AssertionError("Prescription acceptance encounter must remain Signed and not Closed.")
+
     # Exercise the e-prescription workflow with real Keycloak-issued tokens,
     # hospital/department scoped API permissions and independent clinical
     # privileges. All medication catalogue values and prescription content are
@@ -2977,7 +3112,7 @@ def run() -> None:
             tokens["clinical-user"],
             tenant_a,
             {
-                "encounterId": clinical_encounter_id,
+                "encounterId": prescription_encounter_id,
                 "reissueOfPrescriptionId": None,
                 "items": [medication_line],
             },
@@ -2989,8 +3124,8 @@ def run() -> None:
         not prescription_id
         or prescription_draft.get("status") != "Draft"
         or prescription_draft.get("hospitalId") != hospital_a
-        or prescription_draft.get("patientId") != clinical_patient_id
-        or prescription_draft.get("encounterId") != clinical_encounter_id
+        or prescription_draft.get("patientId") != prescription_patient_id
+        or prescription_draft.get("encounterId") != prescription_encounter_id
         or prescription_draft.get("prescriberIssuer") != issuer
         or prescription_draft.get("prescriberSubject") != subjects["clinical-user"]
         or len(prescription_draft.get("items", [])) != 1
@@ -3053,7 +3188,7 @@ def run() -> None:
         api,
         "PUT",
         prescription_path + f"/{prescription_id}",
-        "tokens-placeholder",
+        tokens["clinical-user"],
         tenant_a,
         403,
     )
@@ -3103,7 +3238,7 @@ def run() -> None:
             tokens["clinical-user"],
             tenant_a,
             {
-                "encounterId": clinical_encounter_id,
+                "encounterId": prescription_encounter_id,
                 "reissueOfPrescriptionId": prescription_id,
                 "items": [medication_line],
             },
@@ -3146,7 +3281,7 @@ def run() -> None:
             tokens["clinical-unverified"],
             tenant_a,
             {
-                "encounterId": clinical_encounter_id,
+                "encounterId": prescription_encounter_id,
                 "reissueOfPrescriptionId": None,
                 "items": [medication_line],
             },
@@ -3196,7 +3331,7 @@ def run() -> None:
         "Read all prescriptions linked to the authorized OPD encounter",
         api.call(
             "GET",
-            f"/api/v1/hospitals/{hospital_a}/opd/encounters/{clinical_encounter_id}/prescriptions",
+            f"/api/v1/hospitals/{hospital_a}/opd/encounters/{prescription_encounter_id}/prescriptions",
             tokens["clinical-user"],
             tenant_a,
         ),
