@@ -399,9 +399,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Web
-          # E-prescription acceptance pins Web #157; IPD acceptance pins Web #159 with requester cancellation/resubmission, patient-identity confirmation and coordinator queue-wait coverage.
+          # E-prescription acceptance pins Web #157; IPD acceptance pins Web #159 with requester cancellation/resubmission, reasoned rejection coverage, patient-identity confirmation, coordinator queue-wait and keyboard-focus synchronization.
           # Other Local PRs/main runs use Web main; manual dispatch can pin an exact ref.
-          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '8f1ada5aa385b8cfdb1d8bce7d6a7f41849bb9ee') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '8f1ada5aa385b8cfdb1d8bce7d6a7f41849bb9ee') || 'main' }}
+          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || 'main' }}
           path: HeapCare.Web
 
       - uses: actions/checkout@v4
@@ -850,6 +850,7 @@ jobs:
           - Request submission only from the requesting clinician's own signed/closed OPD encounter.
           - Duplicate pending request rejected with HTTP 409.
           - Requesting clinician cancels a still-pending request with a required reason, then submits a new request from the same signed encounter; cancellation is retained as terminal history and the coordinator only sees the new Pending request.
+          - Coordinator rejection is reason-gated and creates no inpatient episode; read-only users cannot see decision controls.
           - Requester can read its own request; the Hospital coordinator can list and read requests in scope.
           - Self-approval, coordinator request submission, and direct inpatient-admission bypass attempts were denied.
           - Independent coordinator approval retained OIDC actor and reason; replay returned the same linked inpatient episode.
