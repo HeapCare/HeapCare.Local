@@ -391,9 +391,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Api
-          # The prescription acceptance PR pins API to the additive scoped-context candidate.
-          # Other Local PRs/main runs use API main; manual dispatch can pin any exact ref.
-          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && 'feat/user-context-scoped-role-assignments') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && 'feat/user-context-scoped-role-assignments') || 'main' }}
+          # API PR #192 is merged. Validate the exact mainline commit produced by that merge.
+          # Manual dispatch may still pin an alternate API ref explicitly.
+          ref: ${{ github.event.inputs.api_ref || '50ceb9ea2e3163c290ee69fcbee92c4928534f89' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
