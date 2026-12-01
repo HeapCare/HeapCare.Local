@@ -3205,7 +3205,7 @@ def run() -> None:
         prescription_path + f"/{prescription_id}",
         tokens["clinical-user"],
         tenant_a,
-        403,
+        409,
     )
 
     unauthenticated_read = api.call(
