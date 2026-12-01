@@ -1,10 +1,10 @@
 # OPD e-prescription lifecycle — real-Keycloak acceptance
 
 **Date:** 1 December 2026  
-**Status:** In progress — exact API branch acceptance is running  
+**Status:** In progress — corrected API head passed CI, PostgreSQL and Docker; rerunning full real-Keycloak acceptance  
 **Local branch:** `test/opd-prescription-real-oidc-acceptance-20261201`  
 **API ref:** `feat/opd-eprescription-lifecycle-main`  
-**Expected API head:** `873a90e48c25996312c5d1bf2c0cbfb78f295fbe`
+**Validated API head:** `6464359b9156ca497dd7d1f6e1a853f945a7f896`
 
 ## Purpose
 
@@ -32,3 +32,18 @@ Extend the isolated nine-service Local stack to verify the OPD e-prescription li
 ## Safety boundaries
 
 All identities, patients, encounters, medication catalogue entries and prescription records are synthetic and confined to the ephemeral CI environment. The medication data is test-only and is not a clinical recommendation. A pending hand-off event is not pharmacy receipt or dispensing. This acceptance does not authorize production prescribing policy, formulary governance or production role activation.
+
+
+## Initial real-Keycloak run and corrective fix
+
+The first Local run [#46613281659](https://github.com/HeapCare/HeapCare.Local/actions/runs/46613281659) used API head `873a90e48c25996312c5d1bf2c0cbfb78f295fbe`. It passed stack setup, Keycloak role/identity checks and reached prescription draft update. The update returned HTTP 500 because the unique database index `(TenantId, PrescriptionId, SortOrder)` includes voided historical item rows, while the implementation reused a previous sort order.
+
+The correction is API commit `846c7f4b1c5697b9486ed6b384a63c181a0f0d70`: new draft revision rows are assigned sort-order values after the highest historical row, preserving old voided rows without colliding with the unique index. API regression coverage is included in commit `6464359b9156ca497dd7d1f6e1a853f945a7f896`.
+
+## Corrected-head API checks
+
+- API CI passed on `6464359b9156ca497dd7d1f6e1a853f945a7f896`: [#46613901390](https://github.com/HeapCare/HeapCare.Api/actions/runs/46613901390).
+- PostgreSQL migration rehearsal passed on the same head: [#46613901344](https://github.com/HeapCare/HeapCare.Api/actions/runs/46613901344).
+- Docker integration passed on the same head: [#46613901782](https://github.com/HeapCare/HeapCare.Api/actions/runs/46613901782).
+
+A new Local run from this commit must prove the end-to-end prescription update, signing, cancellation and reissue flow against the corrected API SHA before this acceptance can be marked PASS.
