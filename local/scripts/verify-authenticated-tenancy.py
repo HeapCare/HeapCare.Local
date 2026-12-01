@@ -601,7 +601,7 @@ BEGIN
         v_now, {issuer_sql}, {reviewer_sql},
         NULL, NULL, NULL, {reason_sql},
         {tenant_sql}::uuid, v_now, v_now, gen_random_uuid()
-    FROM (VALUES ('opd.encounter.sign'), ('opd.encounter.amend')) AS capabilities(capability);
+    FROM (VALUES ('opd.encounter.sign'), ('opd.encounter.amend'), ('ipd.admission.request')) AS capabilities(capability);
 END
 $heapcare_ci$;
 """
@@ -657,7 +657,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -1303,6 +1303,83 @@ def run() -> None:
         subjects["shared"],
         suffix,
     )
+
+    # Keep the IPD request and approval grants separate from the five baseline
+    # roles. The requesting doctor receives only a department-scoped request
+    # grant; a second real Keycloak identity receives hospital-scoped approval.
+    ipd_request_role = require_status(
+        "Create the custom IPD admission requester role",
+        api.call(
+            "POST",
+            "/api/v1/tenant/roles",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI IPD Admission Requester",
+                "description": "Department-scoped permission for a verified synthetic clinician to request admission.",
+                "permissionCodes": ["inpatient.admission.request"],
+                "reason": "Real Keycloak IPD admission request acceptance fixture",
+            },
+        ),
+        201,
+    )
+    ipd_approval_role = require_status(
+        "Create the custom IPD admission coordinator role",
+        api.call(
+            "POST",
+            "/api/v1/tenant/roles",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI IPD Admission Coordinator",
+                "description": "Hospital-scoped permission to approve or reject admission requests.",
+                "permissionCodes": ["inpatient.admission.approve"],
+                "reason": "Real Keycloak IPD admission approval acceptance fixture",
+            },
+        ),
+        201,
+    )
+    requester_assignment = require_status(
+        "Grant the verified doctor a department-scoped IPD request permission",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "roleCode": ipd_request_role["code"],
+                "scopes": [{"scopeType": "Department", "departmentId": department_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Verified doctor may request admission only from the assigned department",
+            },
+        ),
+        201,
+    )
+    ipd_coordinator_membership = require_status(
+        "Provision a separate real Keycloak hospital admission coordinator",
+        api.call(
+            "POST",
+            "/api/v1/tenant/memberships",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "issuer": issuer,
+                "subject": subjects["ipd-coordinator"],
+                "role": ipd_approval_role["code"],
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+            },
+        ),
+        201,
+    )
+    if (
+        not requester_assignment.get("id")
+        or requester_assignment.get("roleCode") != ipd_request_role["code"]
+        or requester_assignment.get("status") != "Active"
+        or ipd_coordinator_membership.get("subject") != subjects["ipd-coordinator"]
+        or ipd_coordinator_membership.get("role") != ipd_approval_role["code"]
+    ):
+        raise AssertionError("The scoped IPD requester/coordinator role assignments were not persisted as expected.")
 
     # Create one real tenant-owned staff profile so every clinician endpoint is
     # exercised against an existing parent resource. The authorization check
@@ -2582,6 +2659,277 @@ def run() -> None:
         for item in synthetic_amendments
     ):
         raise AssertionError("The verified clinical amendment was not persisted with correct author attribution.")
+
+    # Exercise the signed-OPD -> admission-request -> independent hospital
+    # approval workflow through real Keycloak-issued identities and PostgreSQL.
+    ipd_path = f"/api/v1/hospitals/{hospital_a}/ipd"
+    admission_request = require_status(
+        "Verified ClinicalUser submits an IPD request from its own signed OPD encounter",
+        api.call(
+            "POST",
+            ipd_path + "/admission-requests",
+            tokens["clinical-user"],
+            tenant_a,
+            {
+                "encounterId": clinical_encounter_id,
+                "reason": "Synthetic CI admission recommendation; not a real clinical decision.",
+                "requestedDepartmentId": department_a,
+            },
+        ),
+        201,
+    )
+    admission_request_id = admission_request.get("id")
+    if (
+        not admission_request_id
+        or admission_request.get("status") != "Pending"
+        or admission_request.get("hospitalId") != hospital_a
+        or admission_request.get("patientId") != clinical_patient_id
+        or admission_request.get("encounterId") != clinical_encounter_id
+        or admission_request.get("sourceDepartmentId") != department_a
+        or admission_request.get("requestedByIssuer") != issuer
+        or admission_request.get("requestedBySubject") != subjects["clinical-user"]
+        or admission_request.get("admissionId") is not None
+    ):
+        raise AssertionError(
+            f"IPD admission request did not retain its signed encounter, patient and requester attribution: {admission_request!r}"
+        )
+
+    request_idempotency_conflict = api.call(
+        "POST",
+        ipd_path + "/admission-requests",
+        tokens["clinical-user"],
+        tenant_a,
+        {
+            "encounterId": clinical_encounter_id,
+            "reason": "Duplicate synthetic CI admission recommendation.",
+            "requestedDepartmentId": department_a,
+        },
+    )
+    require_status(
+        "A second pending admission request for the same OPD encounter is rejected",
+        request_idempotency_conflict,
+        409,
+    )
+
+    requester_request_list = require_status(
+        "The requesting doctor can read its own admission request",
+        api.call(
+            "GET",
+            ipd_path + "/admission-requests?page=1&pageSize=25&status=Pending",
+            tokens["clinical-user"],
+            tenant_a,
+        ),
+        200,
+    )
+    if requester_request_list.get("totalCount") != 1 or not any(
+        item.get("id") == admission_request_id for item in requester_request_list.get("items", [])
+    ):
+        raise AssertionError("The requesting doctor could not retrieve its own pending request.")
+
+    coordinator_request_list = require_status(
+        "The independent hospital coordinator can list pending admission requests",
+        api.call(
+            "GET",
+            ipd_path + "/admission-requests?page=1&pageSize=25&status=Pending",
+            tokens["ipd-coordinator"],
+            tenant_a,
+        ),
+        200,
+    )
+    if coordinator_request_list.get("totalCount") != 1 or not any(
+        item.get("id") == admission_request_id for item in coordinator_request_list.get("items", [])
+    ):
+        raise AssertionError("The hospital coordinator could not see the pending request in its hospital scope.")
+
+    coordinator_request_detail = require_status(
+        "The hospital coordinator can read the scoped admission request detail",
+        api.call(
+            "GET",
+            ipd_path + f"/admission-requests/{admission_request_id}",
+            tokens["ipd-coordinator"],
+            tenant_a,
+        ),
+        200,
+    )
+    if coordinator_request_detail.get("status") != "Pending":
+        raise AssertionError("The coordinator read an unexpected admission-request state.")
+
+    expect_api_status(
+        "The requesting doctor cannot approve its own IPD admission request",
+        api,
+        "POST",
+        ipd_path + f"/admission-requests/{admission_request_id}/approve",
+        tokens["clinical-user"],
+        tenant_a,
+        403,
+        {"reason": "Self-approval must be denied."},
+    )
+    expect_api_status(
+        "An admission coordinator without the request grant cannot submit an IPD admission request",
+        api,
+        "POST",
+        ipd_path + "/admission-requests",
+        tokens["ipd-coordinator"],
+        tenant_a,
+        403,
+        {
+            "encounterId": clinical_encounter_id,
+            "reason": "Coordinator role must not inherit doctor request permission.",
+            "requestedDepartmentId": department_a,
+        },
+    )
+    expect_api_status(
+        "The admission coordinator cannot directly create an IPD episode or bypass approval",
+        api,
+        "POST",
+        ipd_path + "/admissions",
+        tokens["ipd-coordinator"],
+        tenant_a,
+        403,
+        {"patientId": clinical_patient_id},
+    )
+    expect_api_status(
+        "The requesting doctor cannot directly read or create an inpatient episode",
+        api,
+        "GET",
+        ipd_path + "/admissions?page=1&pageSize=25",
+        tokens["clinical-user"],
+        tenant_a,
+        403,
+    )
+
+    approval_reason = "Synthetic CI coordinator approval after independent review."
+    approved_request = require_status(
+        "A different hospital-scoped coordinator approves the pending admission request",
+        api.call(
+            "POST",
+            ipd_path + f"/admission-requests/{admission_request_id}/approve",
+            tokens["ipd-coordinator"],
+            tenant_a,
+            {"reason": approval_reason},
+        ),
+        200,
+    )
+    admission_id = approved_request.get("admissionId")
+    if (
+        approved_request.get("status") != "Approved"
+        or not admission_id
+        or approved_request.get("approvedByIssuer") != issuer
+        or approved_request.get("approvedBySubject") != subjects["ipd-coordinator"]
+        or approved_request.get("approvalReason") != approval_reason
+        or not approved_request.get("approvedAtUtc")
+    ):
+        raise AssertionError(
+            f"Admission approval did not retain independent coordinator attribution: {approved_request!r}"
+        )
+
+    replayed_approval = require_status(
+        "Repeating an approved decision returns the same linked inpatient episode",
+        api.call(
+            "POST",
+            ipd_path + f"/admission-requests/{admission_request_id}/approve",
+            tokens["ipd-coordinator"],
+            tenant_a,
+            {"reason": "Replay must not create another inpatient episode."},
+        ),
+        200,
+    )
+    if replayed_approval.get("admissionId") != admission_id:
+        raise AssertionError("Idempotent approval returned a different inpatient admission identifier.")
+
+    requester_approved_detail = require_status(
+        "The original requesting doctor can read the approved result and linked episode identifier",
+        api.call(
+            "GET",
+            ipd_path + f"/admission-requests/{admission_request_id}",
+            tokens["clinical-user"],
+            tenant_a,
+        ),
+        200,
+    )
+    if (
+        requester_approved_detail.get("status") != "Approved"
+        or requester_approved_detail.get("admissionId") != admission_id
+    ):
+        raise AssertionError("The requester cannot read the final approval state and linked IPD episode.")
+
+    # Read-only SQL assertions use only this ephemeral CI database and verify
+    # that approval creates exactly one active episode plus immutable request
+    # and decision audit events, without reserving or assigning a bed.
+    sql = f"""
+SELECT json_build_object(
+    'admissionCount', (
+        SELECT count(*) FROM inpatient_admissions
+        WHERE "SourceAdmissionRequestId" = {_sql_literal(admission_request_id)}::uuid
+    ),
+    'bedPlacementCount', (
+        SELECT count(*) FROM inpatient_bed_placements
+        WHERE "AdmissionId" IN (
+            SELECT "Id" FROM inpatient_admissions
+            WHERE "SourceAdmissionRequestId" = {_sql_literal(admission_request_id)}::uuid
+        )
+    ),
+    'requestSubmittedAuditCount', (
+        SELECT count(*) FROM inpatient_admission_request_audits
+        WHERE "AdmissionRequestId" = {_sql_literal(admission_request_id)}::uuid
+          AND "EventType" = 'RequestSubmitted'
+          AND "ActorSubject" = {_sql_literal(subjects["clinical-user"])}
+    ),
+    'requestApprovedAuditCount', (
+        SELECT count(*) FROM inpatient_admission_request_audits
+        WHERE "AdmissionRequestId" = {_sql_literal(admission_request_id)}::uuid
+          AND "EventType" = 'RequestApproved'
+          AND "ActorSubject" = {_sql_literal(subjects["ipd-coordinator"])}
+    ),
+    'admissionCreatedAuditCount', (
+        SELECT count(*) FROM inpatient_admission_request_audits
+        WHERE "AdmissionRequestId" = {_sql_literal(admission_request_id)}::uuid
+          AND "EventType" = 'AdmissionCreated'
+          AND "ActorSubject" = {_sql_literal(subjects["ipd-coordinator"])}
+    )
+)::text;
+"""
+    sql_result = subprocess.run(
+        [
+            "docker", "compose",
+            "--project-name", "heapcare-fullstack-ci",
+            "--env-file", str(ENV_FILE),
+            "-f", str(LOCAL_ROOT / "docker-compose.yml"),
+            "-f", str(LOCAL_ROOT / "docker-compose.observability.yml"),
+            "exec", "-T", "postgres",
+            "psql", "-U", "compilecare", "-d", "compilecare",
+            "-v", "ON_ERROR_STOP=1", "-At", "-c", sql,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if sql_result.returncode != 0:
+        safe_error = (sql_result.stderr or sql_result.stdout or "no database output")[-2000:]
+        raise RuntimeError(f"Could not verify synthetic IPD admission persistence: {safe_error}")
+    try:
+        admission_audit_summary = json.loads(sql_result.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError) as error:
+        raise RuntimeError("PostgreSQL returned an invalid IPD admission acceptance summary.") from error
+    expected_ipd_summary = {
+        "admissionCount": 1,
+        "bedPlacementCount": 0,
+        "requestSubmittedAuditCount": 1,
+        "requestApprovedAuditCount": 1,
+        "admissionCreatedAuditCount": 1,
+    }
+    if admission_audit_summary != expected_ipd_summary:
+        raise AssertionError(
+            f"IPD admission persistence/audit/bed-placement boundary failed: {admission_audit_summary!r}"
+        )
+
+    print(
+        "Verified real-Keycloak IPD request and independent hospital approval: "
+        "department-scoped verified clinician request, separate coordinator approval, "
+        "self-approval and permission-boundary denials, idempotent episode creation, "
+        "attributed domain audits, exactly one admission and no automatic bed placement."
+    )
 
     # A separate real Keycloak ClinicalUser has only generic role permissions.
     # It has no StaffIdentityLink, verified credential or clinical privilege.
