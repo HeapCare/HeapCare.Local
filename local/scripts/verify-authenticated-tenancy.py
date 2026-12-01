@@ -4685,6 +4685,155 @@ SELECT json_build_object(
         api, "GET", "/api/v1/hospitals", tokens["shared"], tenant_b, 200
     )
 
+    # Create an isolated signed OPD encounter exclusively for the real-browser IPD workflow.
+    # It is separate from the API admission-request fixture above so the UI test starts
+    # with no pre-existing request for its encounter.
+    ipd_ui_patient_family_name = f"IPD-UI-{suffix.upper()}"
+    ipd_ui_patient_payload = {
+        "givenName": "CI",
+        "middleName": "Synthetic",
+        "familyName": ipd_ui_patient_family_name,
+        "dateOfBirth": "1994-08-21",
+    }
+    ipd_ui_duplicate_review = require_status(
+        "PatientRegistrar reviews the isolated IPD browser patient",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients/duplicate-candidates",
+            tokens["patient-registrar"],
+            tenant_a,
+            ipd_ui_patient_payload,
+        ),
+        200,
+    )
+    if ipd_ui_duplicate_review.get("evaluated") is not True or ipd_ui_duplicate_review.get("candidates"):
+        raise AssertionError("The isolated IPD browser patient must pass duplicate review with no matches.")
+
+    ipd_ui_patient = require_status(
+        "PatientRegistrar registers the isolated IPD browser patient",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients",
+            tokens["patient-registrar"],
+            tenant_a,
+            ipd_ui_patient_payload,
+        ),
+        201,
+    )
+    ipd_ui_patient_id = ipd_ui_patient.get("id")
+    if not ipd_ui_patient_id:
+        raise AssertionError("The isolated IPD browser patient registration returned no ID.")
+
+    ipd_ui_walk_in = require_status(
+        "PatientRegistrar creates the isolated IPD browser queue entry",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/walk-ins",
+            tokens["patient-registrar"],
+            tenant_a,
+            {
+                "departmentId": department_a,
+                "patientId": ipd_ui_patient_id,
+                "timeZoneId": "Asia/Kolkata",
+            },
+        ),
+        201,
+    )
+    ipd_ui_queue_entry_id = ipd_ui_walk_in.get("id")
+    if not ipd_ui_queue_entry_id:
+        raise AssertionError("The isolated IPD browser walk-in returned no queue-entry ID.")
+
+    require_status(
+        "PatientRegistrar calls the isolated IPD browser queue entry",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{ipd_ui_queue_entry_id}/call",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+    started_ipd_ui_queue = require_status(
+        "PatientRegistrar starts the isolated IPD browser queue entry",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{ipd_ui_queue_entry_id}/start",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+    ipd_ui_queue_token_number = started_ipd_ui_queue.get("tokenNumber")
+    ipd_ui_queue_date_local = started_ipd_ui_queue.get("queueDateLocal")
+    if (
+        started_ipd_ui_queue.get("status") != "InProgress"
+        or not ipd_ui_queue_token_number
+        or not ipd_ui_queue_date_local
+    ):
+        raise AssertionError("The isolated IPD browser queue entry is missing its active status, token or local date.")
+
+    ipd_ui_encounter = require_status(
+        "ClinicalUser creates the isolated IPD browser encounter",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/opd/queue/{ipd_ui_queue_entry_id}/encounter",
+            tokens["clinical-user"],
+            tenant_a,
+        ),
+        201,
+    )
+    ipd_ui_encounter_id = ipd_ui_encounter.get("id")
+    if (
+        not ipd_ui_encounter_id
+        or ipd_ui_encounter.get("status") != "InProgress"
+        or ipd_ui_encounter.get("createdBySubject") != subjects["clinical-user"]
+        or ipd_ui_encounter.get("patientId") != ipd_ui_patient_id
+    ):
+        raise AssertionError("The isolated IPD browser encounter has unexpected patient, status or author attribution.")
+
+    ipd_ui_encounter_path = f"/api/v1/hospitals/{hospital_a}/opd/encounters/{ipd_ui_encounter_id}"
+    ipd_ui_note = {
+        "chiefComplaint": "CI synthetic admission-request browser fixture",
+        "history": "Automated browser acceptance placeholder only.",
+        "examination": "No clinical findings recorded in this synthetic fixture.",
+        "assessment": "Synthetic browser admission-request assessment only.",
+        "plan": "No care instruction; this fixture validates the admission-request workflow only.",
+    }
+    require_status(
+        "ClinicalUser saves the isolated IPD browser encounter note",
+        api.call(
+            "PUT",
+            ipd_ui_encounter_path + "/note",
+            tokens["clinical-user"],
+            tenant_a,
+            ipd_ui_note,
+        ),
+        200,
+    )
+    ipd_ui_signed_encounter = require_status(
+        "Verified ClinicalUser signs the isolated IPD browser encounter",
+        api.call(
+            "POST",
+            ipd_ui_encounter_path + "/sign",
+            tokens["clinical-user"],
+            tenant_a,
+        ),
+        200,
+    )
+    if (
+        ipd_ui_signed_encounter.get("status") != "Signed"
+        or not ipd_ui_signed_encounter.get("signedAtUtc")
+        or ipd_ui_signed_encounter.get("signedBySubject") != subjects["clinical-user"]
+    ):
+        raise AssertionError("The isolated IPD browser encounter was not signed by the verified clinician.")
+
+    print(
+        "Prepared a separate real-Keycloak IPD browser fixture: synthetic patient, active queue, "
+        "signed OPD encounter, department-scoped verified requester and separate hospital coordinator."
+    )
+
     # Hand the same persisted two-tenant identity to the real browser PKCE
     # test through a runner-temporary file; never write credentials to the repo
     # or emit them into the Actions log.
@@ -4727,6 +4876,10 @@ SELECT json_build_object(
                 "appointmentManagementCancelPatientId": cancellation_ui_patient_id,
                 "appointmentManagementCancelAppointmentId": cancellation_ui_appointment_id,
                 "appointmentManagementCancelPatientFamilyName": cancellation_ui_family_name,
+                "ipdUiQueueEntryId": ipd_ui_queue_entry_id,
+                "ipdUiQueueTokenNumber": ipd_ui_queue_token_number,
+                "ipdUiQueueDateLocal": ipd_ui_queue_date_local,
+                "ipdUiPatientFamilyName": ipd_ui_patient_family_name,
                 "clinicalQueueEntryId": clinical_queue_entry_id,
                 "clinicalQueueTokenNumber": started_clinical_queue.get("tokenNumber"),
                 "clinicalQueueDateLocal": started_clinical_queue.get("queueDateLocal"),
@@ -4754,6 +4907,7 @@ SELECT json_build_object(
         "facility-manager",
         "patient-registrar",
         "clinical-user",
+        "ipd-coordinator",
     }
     configured_browser_roles = browser_manifest.get("users", {})
     if not required_browser_roles.issubset(configured_browser_roles):
@@ -4798,6 +4952,17 @@ SELECT json_build_object(
     )
     if not all(browser_manifest.get(name) for name in required_opd_fixture_fields):
         raise AssertionError("The ephemeral browser manifest is missing its synthetic in-progress OPD queue fixture.")
+
+    required_ipd_ui_fixture_fields = (
+        "ipdUiQueueEntryId",
+        "ipdUiQueueTokenNumber",
+        "ipdUiQueueDateLocal",
+        "ipdUiPatientFamilyName",
+    )
+    if not all(browser_manifest.get(name) for name in required_ipd_ui_fixture_fields):
+        raise AssertionError("The ephemeral browser manifest is missing the isolated signed IPD UI fixture.")
+    if "ipd-coordinator" not in configured_browser_roles:
+        raise AssertionError("The ephemeral browser manifest is missing the separate Hospital admission coordinator.")
 
     print("Prepared all persisted-role OIDC identities, a synthetic in-progress OPD visit, and a settled billing invoice/receipt for real browser acceptance.")
 
