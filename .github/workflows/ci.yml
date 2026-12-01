@@ -437,7 +437,9 @@ jobs:
           grep -Fq 'RoleAssignments);' "$endpoint"
           grep -Fq 'const string targetSubject = "scoped-role-context-clinician";' HeapCare.Api/tests/HeapCare.IntegrationTests/UserTenantContextApiTests.cs
           grep -Fq 'using System.Text.Json;' HeapCare.Api/tests/HeapCare.IntegrationTests/UserTenantContextApiTests.cs
-          echo "The selected API checkout exposes active scoped role assignments and tests them on a separate clinician identity."
+          grep -Fq 'roleAssignmentContext.CanAccessHospital(permission, hospitalId)' HeapCare.Api/src/HeapCare.Infrastructure/Clinical/OpdPrescriptionService.cs
+          grep -Fq 'new OrganizationScope(OrganizationScopeTypes.Department, hospitalId, departmentId)' HeapCare.Api/tests/HeapCare.IntegrationTests/OpdPrescriptionApiTests.cs
+          echo "The selected API checkout exposes active scoped role assignments and verifies department-scoped parent-Hospital catalogue reads."
 
       - name: Verify the Web browser acceptance searches the hospital catalogue API
         shell: bash
