@@ -445,14 +445,14 @@ jobs:
           test -f "$migration_dir/20261130161459_EnforceClinicianReviewerSeparation.cs"
           echo "Clinician identity/credential/privilege migrations are present in the exact API checkout."
 
-      - name: Verify OPD e-prescription migration is present on the feature acceptance ref
+      - name: Verify OPD e-prescription migration is present in the selected API checkout
         shell: bash
         run: |
           set -Eeuo pipefail
           migration_dir="HeapCare.Api/src/HeapCare.Infrastructure/Persistence/Migrations"
           test -f "$migration_dir/20261201060052_AddOpdPrescriptions.cs"
           test -f "$migration_dir/20261201060052_AddOpdPrescriptions.Designer.cs"
-          echo "The exact OPD e-prescription migration is present in the pinned API checkout."
+          echo "The OPD e-prescription migration is present in the selected API checkout."
 
       - name: Install .NET SDK for the shared observability projects
         uses: actions/setup-dotnet@v4
