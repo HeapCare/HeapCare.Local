@@ -1439,6 +1439,117 @@ def run() -> None:
     ):
         raise AssertionError("Prescription custom role assignments returned unexpected status or effective scope.")
 
+    # IPD request and approval permissions are separate custom-role grants.
+    # The requester role is Department-scoped; the coordinator role is Hospital-scoped.
+    ipd_permission_codes = {
+        "inpatient.admission.request",
+        "inpatient.admission.approve",
+    }
+    if not ipd_permission_codes.issubset(assignable_codes):
+        raise AssertionError(
+            "The IPD admission-request permission catalogue is missing explicit custom-role grants: "
+            f"{sorted(ipd_permission_codes - assignable_codes)!r}"
+        )
+
+    ipd_request_role = require_status(
+        "Create governed IPD admission requester role",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI IPD Admission Requester",
+                "description": "Department-scoped permission for a verified clinician to request admission.",
+                "permissionCodes": ["inpatient.admission.request"],
+                "reason": "Real Keycloak OPD-to-IPD admission acceptance fixture.",
+            },
+        ),
+        201,
+    )
+    ipd_approval_role = require_status(
+        "Create governed IPD admission coordinator role",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI IPD Admission Coordinator",
+                "description": "Hospital-scoped permission to approve or reject admission requests.",
+                "permissionCodes": ["inpatient.admission.approve"],
+                "reason": "Real Keycloak OPD-to-IPD admission acceptance fixture.",
+            },
+        ),
+        201,
+    )
+    ipd_request_role_code = ipd_request_role.get("code")
+    ipd_approval_role_code = ipd_approval_role.get("code")
+    if not ipd_request_role_code or not ipd_approval_role_code:
+        raise AssertionError("IPD custom-role creation did not return role codes.")
+
+    ipd_request_assignment = require_status(
+        "Assign IPD request permission to the verified clinician's department",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "roleCode": ipd_request_role_code,
+                "scopes": [{"scopeType": "Department", "departmentId": department_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Synthetic verified clinician may request admission only from Department A.",
+            },
+        ),
+        201,
+    )
+    ipd_coordinator_membership = require_status(
+        "Create separate real Keycloak hospital admission coordinator membership",
+        api.call(
+            "POST",
+            "/api/v1/tenant/memberships",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "issuer": issuer,
+                "subject": subjects["ipd-coordinator"],
+                "role": "FacilityViewer",
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+            },
+        ),
+        201,
+    )
+    ipd_coordinator_assignment = require_status(
+        "Assign IPD approval permission only at Hospital A scope",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{ipd_coordinator_membership['id']}/role-assignments",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "roleCode": ipd_approval_role_code,
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Separate Hospital A admission coordinator approval assignment.",
+            },
+        ),
+        201,
+    )
+    if (
+        ipd_request_assignment.get("status") != "Active"
+        or ipd_request_assignment.get("scopes") != [
+            {"scopeType": "Department", "hospitalId": hospital_a, "departmentId": department_a}
+        ]
+        or ipd_coordinator_assignment.get("status") != "Active"
+        or ipd_coordinator_assignment.get("scopes") != [
+            {"scopeType": "Hospital", "hospitalId": hospital_a, "departmentId": None}
+        ]
+    ):
+        raise AssertionError("IPD requester/coordinator assignments returned unexpected effective scopes.")
+
     # Only the first synthetic ClinicalUser is an explicitly reviewed doctor.
     # The second membership intentionally has no provider link, credential or
     # privilege and exercises the real-Keycloak deny path.
