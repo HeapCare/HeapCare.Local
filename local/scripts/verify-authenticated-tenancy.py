@@ -657,7 +657,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "catalogue-manager")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -987,6 +987,11 @@ def run() -> None:
         ),
         "ClinicalUserUnverified": create_membership(
             api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["clinical-unverified"], "ClinicalUser"
+        ),
+        # Keep the prescription/catalogue fixture separate from FacilityViewer,
+        # which is intentionally reused by the shared browser role-assignment test.
+        "CatalogueManager": create_membership(
+            api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["catalogue-manager"], "FacilityViewer"
         ),
     }
 
@@ -1412,7 +1417,7 @@ def run() -> None:
         "Assign a separate hospital-scoped medication catalogue manager role",
         api.call(
             "POST",
-            f"/api/v1/tenant/memberships/{role_memberships['FacilityViewer']}/role-assignments",
+            f"/api/v1/tenant/memberships/{role_memberships['CatalogueManager']}/role-assignments",
             tokens["tenant-a-admin"],
             tenant_a,
             {
@@ -1434,7 +1439,7 @@ def run() -> None:
         api.call(
             "POST",
             catalogue_path,
-            tokens["facility-viewer"],
+            tokens["catalogue-manager"],
             tenant_a,
             {
                 "code": f"CI-SAMPLE-{suffix.upper()}",
@@ -1462,7 +1467,7 @@ def run() -> None:
         api.call(
             "POST",
             catalogue_path,
-            tokens["facility-viewer"],
+            tokens["catalogue-manager"],
             tenant_a,
             {
                 "code": f"CI-SAMPLE-ALT-{suffix.upper()}",
@@ -1482,7 +1487,7 @@ def run() -> None:
 
     catalogue_page = require_status(
         "Catalogue manager can list its hospital's active catalogue",
-        api.call("GET", catalogue_path + "?page=1&pageSize=25", tokens["facility-viewer"], tenant_a),
+        api.call("GET", catalogue_path + "?page=1&pageSize=25", tokens["catalogue-manager"], tenant_a),
         200,
     )
     if not any(item.get("id") == catalogue_item_id for item in catalogue_page.get("items", [])):
@@ -1519,7 +1524,7 @@ def run() -> None:
         api,
         "POST",
         f"/api/v1/hospitals/{hospital_a}/opd/prescriptions",
-        tokens["facility-viewer"],
+        tokens["catalogue-manager"],
         tenant_a,
         403,
         {
