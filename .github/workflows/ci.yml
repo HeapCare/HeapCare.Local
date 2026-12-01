@@ -378,7 +378,7 @@ jobs:
 
   full-stack-verify:
     name: Full nine-service Docker stack and API telemetry verification
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-20261201'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -393,7 +393,7 @@ jobs:
           repository: HeapCare/HeapCare.Api
           # E-prescription acceptance pins API #192's merge; IPD acceptance uses the current IPD implementation branch.
           # Other Local PRs/main runs use API main; manual dispatch may pin any exact ref.
-          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && 'feat/ipd-admission-request-mainline-20261201') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && 'feat/ipd-admission-request-mainline-20261201') || 'main' }}
+          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && 'feat/ipd-admission-request-mainline-20261201') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && 'feat/ipd-admission-request-mainline-20261201') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-20261201' && 'feat/ipd-clinician-governance-combined-20261201') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-20261201' && 'feat/ipd-clinician-governance-combined-20261201') || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
@@ -401,7 +401,7 @@ jobs:
           repository: HeapCare/HeapCare.Web
           # E-prescription acceptance pins Web #157; IPD acceptance pins Web #159 after explicit patient-identity confirmation and coordinator queue-wait fixes.
           # Other Local PRs/main runs use Web main; manual dispatch can pin an exact ref.
-          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && 'd35fc3cc4669ffc0d40446422ce05f02c4722170') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && 'd35fc3cc4669ffc0d40446422ce05f02c4722170') || 'main' }}
+          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && 'd35fc3cc4669ffc0d40446422ce05f02c4722170') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && 'd35fc3cc4669ffc0d40446422ce05f02c4722170') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-20261201' && 'e140715ba7c97ab6a7f389ad582bb5a62c0abf82') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-20261201' && 'e140715ba7c97ab6a7f389ad582bb5a62c0abf82') || 'main' }}
           path: HeapCare.Web
 
       - uses: actions/checkout@v4
@@ -477,8 +477,20 @@ jobs:
           test -f "$migration_dir/20261201060052_AddOpdPrescriptions.Designer.cs"
           echo "The OPD e-prescription migration is present in the selected API checkout."
 
+      - name: Verify clinician governance browser candidate and account identity contract
+        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-20261201') || github.ref == 'refs/heads/test/clinician-governance-real-oidc-20261201'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          membership_contract="HeapCare.Api/src/HeapCare.Application/Tenancy/TenantMembershipContracts.cs"
+          browser_test="HeapCare.Web/e2e-real/clinician-governance.spec.ts"
+          grep -Fq 'Guid UserIdentityId' "$membership_contract"
+          grep -Fq 'real Keycloak clinician governance and doctor onboarding' "$browser_test"
+          grep -Fq 'clinicianGovernanceTargetIdentityId' "$browser_test"
+          echo "The exact API checkout exposes the membership identity key and the Web checkout includes the dual-control clinician governance journey."
+
       - name: Verify IPD admission-request migration is present on the selected API branch
-        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201') || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201'
+        if: (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' || github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-20261201')) || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-20261201'
         shell: bash
         run: |
           set -Eeuo pipefail
