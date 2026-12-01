@@ -378,7 +378,7 @@ jobs:
 
   full-stack-verify:
     name: Full nine-service Docker stack and API telemetry verification
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
