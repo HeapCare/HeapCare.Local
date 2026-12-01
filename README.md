@@ -93,6 +93,22 @@ bash local/scripts/verify-stack.sh
 
 The script checks all nine application and observability services, PostgreSQL readiness, Web/API/OpenAPI, Keycloak OIDC discovery, Prometheus, Jaeger, Elasticsearch, Kibana, Collector metrics and the API metrics endpoint. It never prints credentials or reads patient data. These checks are only an infrastructure smoke test; complete the authenticated acceptance checklist separately with synthetic records. Passing this script does not prove tenant authorization, patient workflows, telemetry delivery or production readiness.
 
+### Targeted pre-merge cross-repository acceptance (CI only)
+
+The Local full-stack workflow can be manually dispatched against feature branches before they are merged. This validates a coordinated API/Web change against real Keycloak-issued synthetic identities without changing a developer checkout or persistent environment.
+
+1. Open **HeapCare.Local → Actions → Local tooling validation → Run workflow**.
+2. Select the `main` branch of HeapCare.Local.
+3. Set the workflow inputs to the exact refs you want to validate:
+   - `api_ref`: HeapCare.Api branch, tag or commit SHA (for example, `feat/clinician-identity-credential-foundation`).
+   - `web_ref`: HeapCare.Web branch, tag or commit SHA (for example, `fix/qa-2026-11-30-queue-loop-responsive`).
+   - `observability_ref`: HeapCare.Observability ref; use `main` unless the change requires another revision.
+4. Run the workflow and retain the **Record cross-repository commit SHAs** output with the result.
+
+The manual-dispatch job uses the same isolated nine-service Compose project, temporary Keycloak/PostgreSQL credentials, real OIDC Authorization Code + PKCE browser suite, persisted tenant/role authorization checks, observability pipeline checks and cleanup as normal full-stack acceptance. It removes its CI-only containers and volumes after the job. Ordinary push/PR validation continues to use the default `main` refs; use this manual path only when intentionally validating a coordinated feature branch set.
+
+This path is for hosted GitHub Actions only. Do not copy CI credentials into `local/.env`, do not run the CI-only acceptance script against a persistent developer stack, and use synthetic records only.
+
 ### Real OIDC and persisted multi-tenant acceptance (CI only)
 
 The Local GitHub Actions full-stack job additionally runs `local/scripts/verify-authenticated-tenancy.py` against the isolated nine-service Compose stack. It creates a temporary Keycloak client used only by CI, obtains real Keycloak-issued access tokens, bootstraps a platform operator, creates two tenants and persists different roles for the same synthetic identity. It then verifies API issuer/audience validation, tenant-specific permissions, hospital data isolation, cross-tenant membership mutation denial, membership revocation/reactivation and the current-user tenant-context response against PostgreSQL.
