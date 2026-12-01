@@ -3125,6 +3125,148 @@ SELECT json_build_object(
         "idempotent single episode creation, attributed domain audits and zero bed placements."
     )
 
+    # A second, independent signed encounter is reserved for the browser UI test.
+    # The API-level acceptance above keeps its own request/approval cycle intact.
+    ipd_ui_patient_family_name = f"AdmissionUI-{suffix.upper()}"
+    ipd_ui_patient_payload = {
+        "givenName": "CI",
+        "middleName": "Admission UI",
+        "familyName": ipd_ui_patient_family_name,
+        "dateOfBirth": "1994-04-05",
+    }
+    ipd_ui_duplicate_review = require_status(
+        "PatientRegistrar reviews the separate browser-only IPD patient identity",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients/duplicate-candidates",
+            tokens["patient-registrar"],
+            tenant_a,
+            ipd_ui_patient_payload,
+        ),
+        200,
+    )
+    if ipd_ui_duplicate_review.get("evaluated") is not True or ipd_ui_duplicate_review.get("candidates"):
+        raise AssertionError("Browser-only IPD patient fixture must pass an explicit no-match duplicate review.")
+
+    ipd_ui_patient = require_status(
+        "PatientRegistrar registers the separate browser-only IPD patient",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients",
+            tokens["patient-registrar"],
+            tenant_a,
+            ipd_ui_patient_payload,
+        ),
+        201,
+    )
+    ipd_ui_patient_id = ipd_ui_patient.get("id")
+    if not ipd_ui_patient_id:
+        raise AssertionError("Browser-only IPD patient registration returned no ID.")
+
+    ipd_ui_walk_in = require_status(
+        "PatientRegistrar creates a separate browser-only IPD walk-in",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/walk-ins",
+            tokens["patient-registrar"],
+            tenant_a,
+            {
+                "departmentId": department_a,
+                "patientId": ipd_ui_patient_id,
+                "timeZoneId": "Asia/Kolkata",
+            },
+        ),
+        201,
+    )
+    ipd_ui_queue_entry_id = ipd_ui_walk_in.get("id")
+    if not ipd_ui_queue_entry_id:
+        raise AssertionError("Browser-only IPD walk-in returned no queue-entry ID.")
+
+    require_status(
+        "PatientRegistrar calls the browser-only IPD queue entry",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{ipd_ui_queue_entry_id}/call",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+    ipd_ui_started_queue = require_status(
+        "PatientRegistrar starts the browser-only IPD queue entry",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{ipd_ui_queue_entry_id}/start",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+    if ipd_ui_started_queue.get("status") != "InProgress":
+        raise AssertionError("Browser-only IPD queue entry did not reach InProgress.")
+
+    ipd_ui_encounter = require_status(
+        "Verified ClinicalUser creates the browser-only OPD encounter",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/opd/queue/{ipd_ui_queue_entry_id}/encounter",
+            tokens["clinical-user"],
+            tenant_a,
+        ),
+        201,
+    )
+    ipd_ui_encounter_id = ipd_ui_encounter.get("id")
+    if (
+        not ipd_ui_encounter_id
+        or ipd_ui_encounter.get("status") != "InProgress"
+        or ipd_ui_encounter.get("patientId") != ipd_ui_patient_id
+        or ipd_ui_encounter.get("createdBySubject") != subjects["clinical-user"]
+    ):
+        raise AssertionError("Browser-only OPD encounter did not preserve its patient, lifecycle and author.")
+
+    ipd_ui_encounter_path = f"/api/v1/hospitals/{hospital_a}/opd/encounters/{ipd_ui_encounter_id}"
+    ipd_ui_note = {
+        "chiefComplaint": "CI synthetic IPD browser encounter fixture",
+        "history": "Automated browser acceptance placeholder; no real patient history.",
+        "examination": "Automated browser acceptance placeholder; no clinical findings recorded.",
+        "assessment": "Synthetic browser acceptance assessment only.",
+        "plan": "Synthetic browser acceptance plan only; not a care instruction.",
+    }
+    require_status(
+        "Verified ClinicalUser saves the browser-only OPD note",
+        api.call(
+            "PUT",
+            ipd_ui_encounter_path + "/note",
+            tokens["clinical-user"],
+            tenant_a,
+            ipd_ui_note,
+        ),
+        200,
+    )
+    ipd_ui_signed_encounter = require_status(
+        "Verified ClinicalUser signs the browser-only OPD encounter",
+        api.call(
+            "POST",
+            ipd_ui_encounter_path + "/sign",
+            tokens["clinical-user"],
+            tenant_a,
+        ),
+        200,
+    )
+    if (
+        ipd_ui_signed_encounter.get("status") != "Signed"
+        or ipd_ui_signed_encounter.get("signedBySubject") != subjects["clinical-user"]
+        or not ipd_ui_signed_encounter.get("signedAtUtc")
+    ):
+        raise AssertionError("Browser-only encounter did not reach Signed with the verified clinician attribution.")
+
+    print(
+        "Prepared a second synthetic patient and signed OPD encounter exclusively for the "
+        "real-Keycloak doctor/requester and separate coordinator admission-desk browser tests."
+    )
+
     # A separate real Keycloak ClinicalUser has only generic role permissions.
     # It has no StaffIdentityLink, verified credential or clinical privilege.
     unverified_patient_family_name = f"Unverified-{suffix.upper()}"
@@ -4731,6 +4873,10 @@ SELECT json_build_object(
                 "clinicalQueueTokenNumber": started_clinical_queue.get("tokenNumber"),
                 "clinicalQueueDateLocal": started_clinical_queue.get("queueDateLocal"),
                 "clinicalPatientFamilyName": clinical_patient_family_name,
+                "ipdUiQueueEntryId": ipd_ui_queue_entry_id,
+                "ipdUiQueueTokenNumber": ipd_ui_started_queue.get("tokenNumber"),
+                "ipdUiQueueDateLocal": ipd_ui_started_queue.get("queueDateLocal"),
+                "ipdUiPatientFamilyName": ipd_ui_patient_family_name,
                 "prescriptionQueueEntryId": prescription_queue_id,
                 "prescriptionQueueTokenNumber": prescription_walk_in.get("tokenNumber"),
                 "prescriptionQueueDateLocal": prescription_walk_in.get("queueDateLocal"),
@@ -4754,6 +4900,7 @@ SELECT json_build_object(
         "facility-manager",
         "patient-registrar",
         "clinical-user",
+        "ipd-coordinator",
     }
     configured_browser_roles = browser_manifest.get("users", {})
     if not required_browser_roles.issubset(configured_browser_roles):
@@ -4790,6 +4937,10 @@ SELECT json_build_object(
         "clinicalQueueTokenNumber",
         "clinicalQueueDateLocal",
         "clinicalPatientFamilyName",
+        "ipdUiQueueEntryId",
+        "ipdUiQueueTokenNumber",
+        "ipdUiQueueDateLocal",
+        "ipdUiPatientFamilyName",
         "prescriptionQueueEntryId",
         "prescriptionQueueTokenNumber",
         "prescriptionQueueDateLocal",

@@ -378,7 +378,7 @@ jobs:
 
   full-stack-verify:
     name: Full nine-service Docker stack and API telemetry verification
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/ipd-admission-request-webui-20261201'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -393,7 +393,7 @@ jobs:
           repository: HeapCare/HeapCare.Api
           # E-prescription acceptance pins API #192's merge; IPD acceptance uses the current IPD implementation branch.
           # Other Local PRs/main runs use API main; manual dispatch may pin any exact ref.
-          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && 'feat/ipd-admission-request-mainline-20261201') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && 'feat/ipd-admission-request-mainline-20261201') || 'main' }}
+          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && 'feat/ipd-admission-request-mainline-20261201') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && 'feat/ipd-admission-request-mainline-20261201') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-webui-20261201' && 'feat/ipd-admission-request-mainline-20261201') || (github.ref == 'refs/heads/test/ipd-admission-request-webui-20261201' && 'feat/ipd-admission-request-mainline-20261201') || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
@@ -401,7 +401,7 @@ jobs:
           repository: HeapCare/HeapCare.Web
           # E-prescription acceptance pins Web #157; IPD acceptance pins Web #158's keyboard-test fix.
           # Other Local PRs/main runs use Web main; manual dispatch can pin an exact ref.
-          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '9193eab2ba4d7773ad785e563de86dba317b7bd3') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '9193eab2ba4d7773ad785e563de86dba317b7bd3') || 'main' }}
+          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '9193eab2ba4d7773ad785e563de86dba317b7bd3') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '9193eab2ba4d7773ad785e563de86dba317b7bd3') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-webui-20261201' && 'fea2d0453872d7277b9217cb37818943e72f4b07') || (github.ref == 'refs/heads/test/ipd-admission-request-webui-20261201' && 'fea2d0453872d7277b9217cb37818943e72f4b07') || 'main' }}
           path: HeapCare.Web
 
       - uses: actions/checkout@v4
@@ -854,8 +854,10 @@ jobs:
           - Independent coordinator approval retained OIDC actor and reason; replay returned the same linked inpatient episode.
           - PostgreSQL confirmed exactly one linked inpatient episode, one submitted/approved/admission-created domain audit event each, and zero bed placements.
           - The original five system roles retained no IPD request or approval grants.
+          - Real-Keycloak Chromium browser acceptance submits a new request through the doctor-facing signed-encounter panel, then signs in as the separate Hospital-scoped coordinator and approves it through the IPD admission desk.
+          - The admission-desk browser test confirms patient identity is not exposed in the request list and that approval does not allocate a bed.
           - PostgreSQL logical backup/restore smoke test and isolated stack cleanup passed.
-          - Browser HTML reports and screenshots from Chromium, Firefox and WebKit are included in the companion e-prescription acceptance evidence.
+          - Browser HTML reports and screenshots from Chromium, Firefox and WebKit are included in this Local acceptance artifact.
 
           ## Safety boundary
 
