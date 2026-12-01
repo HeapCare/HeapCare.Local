@@ -3211,6 +3211,13 @@ def run() -> None:
         tokens["clinical-user"],
         tenant_a,
         409,
+        {
+            "items": [{
+                **medication_line,
+                "dose": "Attempted edit after signing",
+                "instructions": "This valid payload must be rejected because the prescription is signed.",
+            }],
+        },
     )
 
     unauthenticated_read = api.call(
