@@ -399,9 +399,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Web
-          # E-prescription acceptance pins Web #157; IPD acceptance pins Web #158's keyboard-test fix.
+          # E-prescription acceptance pins Web #157; IPD acceptance pins Web #159's admission-request UI candidate.
           # Other Local PRs/main runs use Web main; manual dispatch can pin an exact ref.
-          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '9193eab2ba4d7773ad785e563de86dba317b7bd3') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '9193eab2ba4d7773ad785e563de86dba317b7bd3') || 'main' }}
+          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && 'fea2d0453872d7277b9217cb37818943e72f4b07') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && 'fea2d0453872d7277b9217cb37818943e72f4b07') || 'main' }}
           path: HeapCare.Web
 
       - uses: actions/checkout@v4
@@ -855,7 +855,7 @@ jobs:
           - PostgreSQL confirmed exactly one linked inpatient episode, one submitted/approved/admission-created domain audit event each, and zero bed placements.
           - The original five system roles retained no IPD request or approval grants.
           - PostgreSQL logical backup/restore smoke test and isolated stack cleanup passed.
-          - Browser HTML reports and screenshots from Chromium, Firefox and WebKit are included in the companion e-prescription acceptance evidence.
+          - Chromium, Firefox and WebKit HTML reports and screenshots include the real-Keycloak doctor admission-request and separate coordinator approval UI journey.
 
           ## Safety boundary
 
