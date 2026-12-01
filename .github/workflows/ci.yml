@@ -436,6 +436,7 @@ jobs:
           grep -Fq 'item.RoleAssignments ?? Array.Empty<TenantRoleAssignmentAuthorization>()' "$endpoint"
           grep -Fq 'RoleAssignments);' "$endpoint"
           grep -Fq 'const string targetSubject = "scoped-role-context-clinician";' HeapCare.Api/tests/HeapCare.IntegrationTests/UserTenantContextApiTests.cs
+          grep -Fq 'using System.Text.Json;' HeapCare.Api/tests/HeapCare.IntegrationTests/UserTenantContextApiTests.cs
           echo "The selected API checkout exposes active scoped role assignments and tests them on a separate clinician identity."
 
       - name: Verify the Web browser acceptance searches the hospital catalogue API
