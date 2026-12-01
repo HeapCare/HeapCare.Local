@@ -802,7 +802,9 @@ def run() -> None:
     tenant_a = create_tenant(api, tokens["platform"], "CI Tenant A", f"ci-a-{suffix}")
     tenant_b = create_tenant(api, tokens["platform"], "CI Tenant B", f"ci-b-{suffix}")
 
-    provision_initial_admin(api, tokens["platform"], tenant_a, issuer, subjects["tenant-a-admin"])
+    tenant_a_admin_membership_id = provision_initial_admin(
+        api, tokens["platform"], tenant_a, issuer, subjects["tenant-a-admin"]
+    )
     provision_initial_admin(api, tokens["platform"], tenant_b, issuer, subjects["tenant-b-admin"])
     set_tenant_active(api, tokens["platform"], tenant_a)
     set_tenant_active(api, tokens["platform"], tenant_b)
@@ -1009,6 +1011,13 @@ def run() -> None:
         "inpatient.bed.transfer",
         "inpatient.admission.cancel",
         "inpatient.admission.discharge",
+    }
+    if assignable_codes.intersection(protected_and_gated):
+        raise AssertionError(
+            "The assignable permission catalogue exposed a protected, clinical, or hospital-gated permission."
+        )
+
+    clinician_governance_permission_codes = {
         "clinician.identity.read",
         "clinician.identity.link.request",
         "clinician.identity.link.approve",
@@ -1017,9 +1026,10 @@ def run() -> None:
         "clinician.privilege.read",
         "clinician.privilege.manage",
     }
-    if assignable_codes.intersection(protected_and_gated):
+    if not clinician_governance_permission_codes.issubset(assignable_codes):
         raise AssertionError(
-            "The assignable permission catalogue exposed a protected, clinical, or hospital-gated permission."
+            "The clinician governance permission catalogue is missing explicit custom-role grants: "
+            f"{sorted(clinician_governance_permission_codes - assignable_codes)!r}"
         )
 
     baseline_roles = require_status(
@@ -1051,6 +1061,9 @@ def run() -> None:
             "prescription.manage",
             "prescription.sign",
             "prescription.cancel",
+            "inpatient.admission.request",
+            "inpatient.admission.approve",
+            *clinician_governance_permission_codes,
         })
         if unexpected:
             raise AssertionError(
@@ -1670,6 +1683,90 @@ def run() -> None:
         "ClinicalUser identities) receive HTTP 403 on all 12 clinician identity, credential and "
         "privilege-management routes; default roles still cannot manage clinician metadata."
     )
+
+    # Add one explicit custom role for the real-browser clinician governance flow.
+    # The API #195 combined candidate must allow these seven permissions only through
+    # a separately created custom role; no baseline system role is expanded.
+    clinician_governance_role_permissions = sorted({
+        "membership.manage",
+        "staff.read",
+        "staff.manage",
+        *clinician_governance_permission_codes,
+    })
+    clinician_governance_role = require_status(
+        "Create tenant-wide clinician governance reviewer custom role",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI Clinician Governance Reviewer",
+                "description": "Synthetic real-Keycloak identity, credential and privilege workflow role.",
+                "permissionCodes": clinician_governance_role_permissions,
+                "reason": "Provision isolated real-OIDC clinician governance browser acceptance.",
+            },
+        ),
+        201,
+    )
+    clinician_governance_role_code = clinician_governance_role.get("code")
+    if (
+        not clinician_governance_role_code
+        or clinician_governance_role.get("isSystem") is not False
+        or set(clinician_governance_role.get("permissionCodes", []))
+        != set(clinician_governance_role_permissions)
+    ):
+        raise AssertionError(
+            f"Clinician governance custom role returned an unexpected representation: {clinician_governance_role!r}"
+        )
+
+    for membership_id, identity_name in (
+        (membership_a, "shared"),
+        (tenant_a_admin_membership_id, "tenant-a-admin"),
+    ):
+        assignment = require_status(
+            f"Assign clinician governance custom role to independent {identity_name} reviewer",
+            api.call(
+                "POST",
+                f"/api/v1/tenant/memberships/{membership_id}/role-assignments",
+                tokens["tenant-a-admin"],
+                tenant_a,
+                {
+                    "roleCode": clinician_governance_role_code,
+                    "scopes": [{"scopeType": "Tenant"}],
+                    "effectiveFromUtc": None,
+                    "effectiveUntilUtc": None,
+                    "reason": "Synthetic CI dual-control clinician governance reviewer assignment.",
+                },
+            ),
+            201,
+        )
+        if assignment.get("status") != "Active" or assignment.get("scopes") != [{"scopeType": "Tenant"}]:
+            raise AssertionError(f"Clinician governance reviewer assignment was not active tenant-wide: {assignment!r}")
+
+    # The unverified clinical-user membership is intentionally not linked to any staff
+    # profile by the earlier seed. Resolve its opaque global identity key through the
+    # tenant membership endpoint (never by email, display name or subject matching in UI).
+    tenant_member_directory = require_status(
+        "Read tenant member directory for the clinician governance account selector",
+        api.call(
+            "GET",
+            "/api/v1/tenant/memberships?page=1&pageSize=100",
+            tokens["shared"],
+            tenant_a,
+        ),
+        200,
+    )
+    target_membership = next(
+        (
+            item for item in tenant_member_directory.get("items", [])
+            if item.get("subject") == subjects["clinical-unverified"] and item.get("isActive") is True
+        ),
+        None,
+    )
+    clinician_governance_target_identity_id = target_membership.get("userIdentityId") if target_membership else None
+    if not clinician_governance_target_identity_id:
+        raise AssertionError("The tenant member directory did not return the unlinked account's opaque identity key.")
 
     # Exercise M3 tenant invitations using a real Keycloak-issued access token.
     invitee_claims = decode_jwt_payload(tokens["invitation-user"])
@@ -4880,6 +4977,10 @@ SELECT json_build_object(
                 "ipdUiQueueTokenNumber": ipd_ui_queue_token_number,
                 "ipdUiQueueDateLocal": ipd_ui_queue_date_local,
                 "ipdUiPatientFamilyName": ipd_ui_patient_family_name,
+                "clinicianGovernanceStaffId": clinician_staff_id,
+                "clinicianGovernanceStaffCode": clinician_staff["staffCode"],
+                "clinicianGovernanceTargetIdentityId": clinician_governance_target_identity_id,
+                "clinicianGovernanceRoleCode": clinician_governance_role_code,
                 "clinicalQueueEntryId": clinical_queue_entry_id,
                 "clinicalQueueTokenNumber": started_clinical_queue.get("tokenNumber"),
                 "clinicalQueueDateLocal": started_clinical_queue.get("queueDateLocal"),
@@ -4952,6 +5053,15 @@ SELECT json_build_object(
     )
     if not all(browser_manifest.get(name) for name in required_opd_fixture_fields):
         raise AssertionError("The ephemeral browser manifest is missing its synthetic in-progress OPD queue fixture.")
+
+    required_clinician_governance_fields = (
+        "clinicianGovernanceStaffId",
+        "clinicianGovernanceStaffCode",
+        "clinicianGovernanceTargetIdentityId",
+        "clinicianGovernanceRoleCode",
+    )
+    if not all(browser_manifest.get(name) for name in required_clinician_governance_fields):
+        raise AssertionError("The ephemeral browser manifest is missing the clinician governance workflow fixture.")
 
     required_ipd_ui_fixture_fields = (
         "ipdUiQueueEntryId",
