@@ -535,8 +535,16 @@ jobs:
             --configuration Release -p:Version=1.0.2 -o "$feed"
           dotnet pack src/HeapCare.Observability.AspNetCore/HeapCare.Observability.AspNetCore.csproj \
             --configuration Release -p:Version=1.0.2 -o "$feed"
+          # Keep the prior package pair for older API branches, and include the
+          # current mainline pair consumed by API 1.0.3.
+          dotnet pack src/HeapCare.Observability/HeapCare.Observability.csproj \
+            --configuration Release -p:Version=1.0.3 -o "$feed"
+          dotnet pack src/HeapCare.Observability.AspNetCore/HeapCare.Observability.AspNetCore.csproj \
+            --configuration Release -p:Version=1.0.3 -o "$feed"
           test -s "$feed/HeapCare.Observability.1.0.2.nupkg"
           test -s "$feed/HeapCare.Observability.AspNetCore.1.0.2.nupkg"
+          test -s "$feed/HeapCare.Observability.1.0.3.nupkg"
+          test -s "$feed/HeapCare.Observability.AspNetCore.1.0.3.nupkg"
           cat > "$GITHUB_WORKSPACE/HeapCare.Api/NuGet.Config" <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <configuration>
