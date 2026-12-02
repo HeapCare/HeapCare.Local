@@ -4178,22 +4178,25 @@ SELECT json_build_object(
     # endpoints. Leave the slot unbooked so the PatientRegistrar browser journey
     # performs the actual booking and appointment check-in.
     appointment_zone = ZoneInfo("Asia/Kolkata")
-    # Keep every synthetic check-in slot within the API's 60-minute
-    # pre-check-in window, including the later cancellation guard appointment.
+    # Give the browser suite enough time to reach the PatientRegistrar booking
+    # flow after the nine-service stack/restore checks. A five-minute lead can
+    # expire before a PR-triggered runner reaches Chromium. Keep the slot within
+    # the API's +30-minute check-in window and use a short, isolated slot so the
+    # later cancellation guard session remains adjacent and non-overlapping.
     appointment_start = (
-        datetime.now(appointment_zone) + timedelta(minutes=5)
+        datetime.now(appointment_zone) + timedelta(minutes=20)
     ).replace(second=0, microsecond=0)
-    appointment_end = appointment_start + timedelta(minutes=10)
+    appointment_end = appointment_start + timedelta(minutes=5)
     if appointment_end.date() != appointment_start.date():
         # Never publish a local availability window that wraps over midnight.
         # Moving to the next local midnight keeps this test slot future-dated
-        # and within the API's 60-minute pre-check-in acceptance window.
+        # and within the API's pre-check-in acceptance window.
         next_local_date = appointment_start.date() + timedelta(days=1)
         appointment_start = datetime(
             next_local_date.year, next_local_date.month, next_local_date.day,
             0, 0, tzinfo=appointment_zone
         )
-        appointment_end = appointment_start + timedelta(minutes=10)
+        appointment_end = appointment_start + timedelta(minutes=5)
     appointment_date = appointment_start.date().isoformat()
 
     provider_profile = require_status(
@@ -4255,7 +4258,7 @@ SELECT json_build_object(
         "localDate": appointment_date,
         "startLocalTime": appointment_start.time().isoformat(timespec="seconds"),
         "endLocalTime": appointment_end.time().isoformat(timespec="seconds"),
-        "slotDurationMinutes": 10,
+        "slotDurationMinutes": 5,
         "timeZoneId": "Asia/Kolkata",
     }
     expect_api_status(
@@ -4478,7 +4481,9 @@ SELECT json_build_object(
         datetime.now(appointment_zone) + timedelta(minutes=5),
         appointment_end,
     ).replace(second=0, microsecond=0)
-    cancellation_session_start += timedelta(minutes=(-cancellation_session_start.minute) % 5)
+    # Start exactly at the preceding appointment's end. Rounding up to a
+    # five-minute boundary can push the first check-in guard slot outside the
+    # API's +30-minute window when the booking fixture is intentionally future-dated.
     cancellation_session_end = cancellation_session_start + timedelta(minutes=15)
     if cancellation_session_end.date() != cancellation_session_start.date():
         # The integration script can reach this phase minutes after the first
