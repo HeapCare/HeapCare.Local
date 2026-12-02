@@ -813,7 +813,8 @@ jobs:
           - Nine-service Docker Compose stack, API telemetry and PostgreSQL readiness.
           - Persisted synthetic Keycloak identities and tenant/hospital memberships.
           - PatientRegistrar sees the permission-scoped outpatient journey guide in Reception.
-          - ClinicalUser sees the clinical consultation guide and the safe empty-worklist/identity-confirmation state.
+          - ClinicalUser sees the clinical consultation guide; the real-Keycloak E2E verifies the seeded worklist auto-loads for the authorized department/date context without clicking Refresh, and patient identity remains hidden until encounter opening and explicit confirmation.
+          - The explicit Refresh action remains available and is exercised as a recovery path.
           - FacilityViewer does not see the outpatient or clinical guide because those workspaces are not assigned.
           - Chromium real-Keycloak Authorization Code + PKCE browser suite passed, including all six persisted-role workspace baselines.
           - Firefox and WebKit authenticated accessibility baseline passed.
