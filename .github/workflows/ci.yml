@@ -378,7 +378,7 @@ jobs:
 
   full-stack-verify:
     name: Full nine-service Docker stack and API telemetry verification
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' || github.ref == 'refs/heads/test/patient-chart-prescription-history-real-oidc-20261202'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' || github.ref == 'refs/heads/test/patient-chart-prescription-history-real-oidc-20261202' || github.ref == 'refs/heads/test/ipd-bed-board-real-oidc-20261202'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
