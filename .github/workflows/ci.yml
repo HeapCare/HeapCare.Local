@@ -378,7 +378,7 @@ jobs:
 
   full-stack-verify:
     name: Full nine-service Docker stack and API telemetry verification
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' || github.ref == 'refs/heads/test/patient-chart-prescription-history-real-oidc-20261202'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -393,7 +393,7 @@ jobs:
           repository: HeapCare/HeapCare.Api
           # E-prescription acceptance pins API #192's merge; IPD acceptance uses the current IPD implementation branch.
           # Other Local PRs/main runs use API main; manual dispatch may pin any exact ref.
-          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '46fdd6237f55338efbce8fa89a2c898afdb0100d') || (github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' && '46fdd6237f55338efbce8fa89a2c898afdb0100d') || 'main' }}
+          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '46fdd6237f55338efbce8fa89a2c898afdb0100d') || (github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' && '46fdd6237f55338efbce8fa89a2c898afdb0100d') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-chart-prescription-history-real-oidc-20261202' && '1e6dff555542d704819c3263874f28d492e05410') || (github.ref == 'refs/heads/test/patient-chart-prescription-history-real-oidc-20261202' && '1e6dff555542d704819c3263874f28d492e05410') || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
@@ -401,7 +401,7 @@ jobs:
           repository: HeapCare/HeapCare.Web
           # E-prescription acceptance pins Web #157; IPD acceptance pins Web #159 after explicit patient-identity confirmation and coordinator queue-wait fixes.
           # Other Local PRs/main runs use Web main; manual dispatch can pin an exact ref.
-          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202' && '7df54c131174b96acc77266811ed87ff9f3c6470') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' && '7df54c131174b96acc77266811ed87ff9f3c6470') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '75a9294d01d489c79aed0afbcaf9a018b57d2227') || (github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' && '75a9294d01d489c79aed0afbcaf9a018b57d2227') || 'main' }}
+          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202' && '7df54c131174b96acc77266811ed87ff9f3c6470') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' && '7df54c131174b96acc77266811ed87ff9f3c6470') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '75a9294d01d489c79aed0afbcaf9a018b57d2227') || (github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' && '75a9294d01d489c79aed0afbcaf9a018b57d2227') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-chart-prescription-history-real-oidc-20261202' && '709b52c38b1b959f1cefd502cf1c7633655e5fd6') || (github.ref == 'refs/heads/test/patient-chart-prescription-history-real-oidc-20261202' && '709b52c38b1b959f1cefd502cf1c7633655e5fd6') || 'main' }}
           path: HeapCare.Web
 
       - uses: actions/checkout@v4
@@ -449,6 +449,25 @@ jobs:
           grep -Fq 'url.pathname.includes("/medications/catalogue")' "$browser_test"
           grep -Fq 'prescription-catalogue-search' "$browser_test"
           echo "The selected Web checkout exercises the actual hospital catalogue search route."
+
+      - name: Verify Patient Chart prescription-history integration contract
+        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-chart-prescription-history-real-oidc-20261202') || github.ref == 'refs/heads/test/patient-chart-prescription-history-real-oidc-20261202'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          endpoint="HeapCare.Api/src/HeapCare.Api/Endpoints/OpdPrescriptionEndpoints.cs"
+          service="HeapCare.Api/src/HeapCare.Infrastructure/Clinical/OpdPrescriptionService.cs"
+          browser_test="HeapCare.Web/e2e-real/real-keycloak-pkce.spec.ts"
+          acceptance_fixture="HeapCare.Local/local/scripts/verify-authenticated-tenancy.py"
+          grep -Fq '"patient.identity.read"' "$acceptance_fixture"
+          grep -Fq '"prescription.read"' "$acceptance_fixture"
+          grep -Fq '"/opd/patients/{patientId:guid}/prescriptions"' "$endpoint"
+          grep -Fq 'ListPatientHistoryAsync' "$endpoint"
+          grep -Fq 'GetAuthorizedScopes(' "$service"
+          grep -Fq 'PrescriptionPermissions.Read' "$service"
+          grep -Fq 'pathSegments[7] === "prescriptions"' "$browser_test"
+          grep -Fq 'chartHistory.getByRole("heading", { name: "Prescription history" })' "$browser_test"
+          echo "The selected API and Web commits contain the scoped prescription-history endpoint and its real-Keycloak Patient Chart journey."
 
       - name: Verify the invitation API migration is present
         shell: bash
@@ -903,6 +922,65 @@ jobs:
           Synthetic identities and records only. No production clinical permission activation or policy approval is implied.
           EOF
 
+      - name: Generate run-specific PASSED Patient Chart prescription-history QA note
+        if: success()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/patient-chart-prescription-history-real-oidc-acceptance-2026-12-02.md <<EOF
+          # Patient Chart prescription history — real-Keycloak acceptance
+
+          **Status:** PASSED
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          ## Passed acceptance
+          - Nine-service Docker Compose stack and API telemetry verification.
+          - Real Keycloak-issued synthetic identities and persisted multi-tenant workflows.
+          - PostgreSQL logical backup/restore smoke test with matching application-table row counts.
+          - Chromium Authorization Code + PKCE journey through the Clinical workspace.
+          - Historical prescription API request occurs only after explicit patient-identity confirmation and with the selected hospital/department context.
+          - Signed and cancelled prescription snapshots are displayed as read-only history; draft prescriptions are absent.
+          - The UI does not claim that a pending pharmacy hand-off is acknowledgement or dispensing.
+          - Firefox and WebKit authenticated accessibility baseline.
+          - Run-specific HTML reports and screenshots are included in this artifact.
+          - Isolated Compose services, CI-only secrets and volumes are removed.
+
+          ## Safety boundary
+          Synthetic identities and records only. This acceptance verifies the historical read workflow and its authorization boundary; it does not constitute clinical/pharmacy approval, dispensing, stock deduction, MAR, regulatory certification or production-readiness approval.
+          EOF
+
+      - name: Generate run-specific FAILED Patient Chart prescription-history QA note
+        if: failure()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/patient-chart-prescription-history-real-oidc-acceptance-2026-12-02.md <<EOF
+          # Patient Chart prescription history — real-Keycloak acceptance
+
+          **Status:** FAILED / INCOMPLETE — NOT RELEASE ACCEPTANCE
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          The integrated acceptance did not complete successfully. Inspect the workflow logs, HTML reports, screenshots and failure diagnostics. Do not treat this artifact as passing evidence.
+
+          Synthetic identities and records only. No clinical/pharmacy approval or production readiness is implied.
+          EOF
+
       - name: Upload real-OIDC HTML reports, screenshots and QA notes
         if: always()
         uses: actions/upload-artifact@v4
@@ -913,6 +991,7 @@ jobs:
             HeapCare.Web/test-results-real-oidc/
             HeapCare.Local/qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md
             HeapCare.Local/qa/ipd-admission-request-real-oidc-acceptance-2026-12-01.md
+            HeapCare.Local/qa/patient-chart-prescription-history-real-oidc-acceptance-2026-12-02.md
           if-no-files-found: warn
           retention-days: 14
 

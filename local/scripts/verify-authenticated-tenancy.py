@@ -1372,6 +1372,9 @@ def run() -> None:
                 "name": "CI OPD Prescription Prescriber",
                 "description": "Synthetic department-scoped draft, read, signing and cancellation API access.",
                 "permissionCodes": [
+                    # The read endpoint intentionally requires identity and
+                    # prescription access on this same active assignment.
+                    "patient.identity.read",
                     "medication.catalogue.read",
                     "prescription.read",
                     "prescription.manage",
