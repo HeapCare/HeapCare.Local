@@ -378,7 +378,7 @@ jobs:
 
   full-stack-verify:
     name: Full nine-service Docker stack and API telemetry verification
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -391,17 +391,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Api
-          # The e-prescription acceptance PR validates the exact API #192 mainline merge.
-          # Other Local PRs/main runs use API main; manual dispatch may pin an exact ref.
-          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || 'main' }}
+          # E-prescription acceptance pins API #192's merge; IPD acceptance pins API #193 with the requester/reviewer rejection integration test.
+          # Other Local PRs/main runs use API main; manual dispatch may pin any exact ref.
+          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
         with:
           repository: HeapCare/HeapCare.Web
-          # The e-prescription acceptance PR validates the exact merged Web #157 mainline commit.
+          # E-prescription acceptance pins Web #157; IPD acceptance pins Web #159 with requester cancellation/resubmission, reasoned rejection coverage, patient-identity confirmation, coordinator queue-wait and keyboard-focus synchronization.
           # Other Local PRs/main runs use Web main; manual dispatch can pin an exact ref.
-          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || 'main' }}
+          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || 'main' }}
           path: HeapCare.Web
 
       - uses: actions/checkout@v4
@@ -476,6 +476,18 @@ jobs:
           test -f "$migration_dir/20261201060052_AddOpdPrescriptions.cs"
           test -f "$migration_dir/20261201060052_AddOpdPrescriptions.Designer.cs"
           echo "The OPD e-prescription migration is present in the selected API checkout."
+
+      - name: Verify IPD admission-request migration is present on the selected API branch
+        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201') || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          migration_dir="HeapCare.Api/src/HeapCare.Infrastructure/Persistence/Migrations"
+          migration_file="$(find "$migration_dir" -maxdepth 1 -type f -name '*_AddIpdAdmissionRequests.cs' ! -name '*.Designer.cs' -print -quit)"
+          test -n "$migration_file"
+          designer_file="${migration_file%.cs}.Designer.cs"
+          test -f "$designer_file"
+          echo "IPD admission-request migration and designer are present in the exact API checkout: $(basename "$migration_file")"
 
       - name: Install .NET SDK for the shared observability projects
         uses: actions/setup-dotnet@v4
@@ -809,6 +821,76 @@ jobs:
           Synthetic test identities, patients, encounters and medication catalogue entries only. No production readiness or clinical/pharmacy approval is implied.
           EOF
 
+      - name: Generate run-specific PASSED IPD admission QA note
+        if: success()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          local_ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-unknown}}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/ipd-admission-request-real-oidc-acceptance-2026-12-01.md <<EOF
+          # IPD admission request — real-Keycloak acceptance
+
+          **Status:** PASSED
+          **Date:** 1 December 2026
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local branch:** ${local_ref}
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          ## Passed acceptance
+
+          - Nine-service Docker Compose stack, API telemetry and persisted multi-tenant workflows.
+          - Real Keycloak identities for a verified department-scoped requesting clinician and a separate Hospital-scoped admission coordinator.
+          - Request submission only from the requesting clinician's own signed/closed OPD encounter.
+          - Duplicate pending request rejected with HTTP 409.
+          - Requesting clinician cancels a still-pending request with a required reason, then submits a new request from the same signed encounter; cancellation is retained as terminal history and the coordinator only sees the new Pending request.
+          - Coordinator rejection is reason-gated and creates no inpatient episode; read-only users cannot see decision controls.
+          - Requester can read its own request; the Hospital coordinator can list and read requests in scope.
+          - Self-approval, coordinator request submission, and direct inpatient-admission bypass attempts were denied.
+          - Independent coordinator approval retained OIDC actor and reason; replay returned the same linked inpatient episode.
+          - PostgreSQL confirmed exactly one linked inpatient episode, one submitted/approved/admission-created domain audit event each, and zero bed placements.
+          - The original five system roles retained no IPD request or approval grants.
+          - PostgreSQL logical backup/restore smoke test and isolated stack cleanup passed.
+          - Chromium, Firefox and WebKit HTML reports and screenshots include the real-Keycloak doctor admission-request and separate coordinator approval UI journey.
+
+          ## Safety boundary
+
+          All identities and domain records were synthetic and used only in the ephemeral CI environment. A pending request is not an admission, bed reservation or bed placement. Approval creates an episode but does not allocate a bed. This does not constitute clinical/policy approval, clinical/pharmacy sign-off, regulatory certification or production readiness.
+          EOF
+
+      - name: Generate run-specific FAILED IPD admission QA note
+        if: failure()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          local_ref="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-unknown}}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/ipd-admission-request-real-oidc-acceptance-2026-12-01.md <<EOF
+          # IPD admission request — real-Keycloak acceptance
+
+          **Status:** FAILED / INCOMPLETE — NOT RELEASE ACCEPTANCE
+          **Date:** 1 December 2026
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local branch:** ${local_ref}
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          The IPD admission request acceptance did not complete successfully. Review the linked run logs and failure diagnostics. This is not evidence of a passing release gate.
+
+          Synthetic identities and records only. No production clinical permission activation or policy approval is implied.
+          EOF
+
       - name: Upload real-OIDC HTML reports, screenshots and QA notes
         if: always()
         uses: actions/upload-artifact@v4
@@ -818,6 +900,7 @@ jobs:
             HeapCare.Web/playwright-report-real-oidc/
             HeapCare.Web/test-results-real-oidc/
             HeapCare.Local/qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md
+            HeapCare.Local/qa/ipd-admission-request-real-oidc-acceptance-2026-12-01.md
           if-no-files-found: warn
           retention-days: 14
 
