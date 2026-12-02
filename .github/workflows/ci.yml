@@ -788,6 +788,70 @@ jobs:
               e2e-real/real-keycloak-authenticated-accessibility.spec.ts
           done
 
+      - name: Generate run-specific PASSED role-based journey UX acceptance note
+        if: success()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          observability_sha="$(git -C ../HeapCare.Observability rev-parse HEAD)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/role-based-journey-real-oidc-acceptance-2026-12-02.md <<EOF
+          # Role-based journey guides — real-Keycloak acceptance
+
+          **Status:** PASSED
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+          **Observability commit checked out:** ${observability_sha}
+
+          ## Passed acceptance
+          - Nine-service Docker Compose stack, API telemetry and PostgreSQL readiness.
+          - Persisted synthetic Keycloak identities and tenant/hospital memberships.
+          - PatientRegistrar sees the permission-scoped outpatient journey guide in Reception.
+          - ClinicalUser sees the clinical consultation guide; the real-Keycloak E2E verifies the seeded worklist auto-loads for the authorized department/date context without clicking Refresh, and patient identity remains hidden until encounter opening and explicit confirmation.
+          - The explicit Refresh action remains available and is exercised as a recovery path.
+          - FacilityViewer does not see the outpatient or clinical guide because those workspaces are not assigned.
+          - Chromium real-Keycloak Authorization Code + PKCE browser suite passed, including all six persisted-role workspace baselines.
+          - Firefox and WebKit authenticated accessibility baseline passed.
+          - PostgreSQL logical backup/restore smoke test completed.
+          - Run-specific HTML reports, screenshots and traces are uploaded in this artifact.
+          - Isolated services, CI-only secrets and volumes were removed.
+
+          ## Safety and scope boundary
+          All users and records are synthetic. This verifies role-scoped UI visibility and authentication integration only. It does not grant API permissions, prove a clinical privilege, complete manual hospital usability sessions, establish WCAG 2.2 AA conformance, or authorize real-patient clinical use.
+          EOF
+
+      - name: Generate run-specific FAILED role-based journey UX acceptance note
+        if: failure()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          observability_sha="$(git -C ../HeapCare.Observability rev-parse HEAD)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/role-based-journey-real-oidc-acceptance-2026-12-02.md <<EOF
+          # Role-based journey guides — real-Keycloak acceptance
+
+          **Status:** FAILED / INCOMPLETE — NOT ACCEPTANCE
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+          **Observability commit checked out:** ${observability_sha}
+
+          The integrated acceptance did not complete successfully. Review the workflow logs, HTML reports, screenshots and traces for the failing stage. Do not treat this artifact as a passing result.
+
+          All test identities and records are synthetic. No production clinical, privacy, accessibility or usability sign-off is implied.
+          EOF
+
       - name: Generate run-specific PASSED QA evidence note
         if: success()
         working-directory: HeapCare.Local
@@ -992,6 +1056,7 @@ jobs:
             HeapCare.Local/qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md
             HeapCare.Local/qa/ipd-admission-request-real-oidc-acceptance-2026-12-01.md
             HeapCare.Local/qa/patient-chart-prescription-history-real-oidc-acceptance-2026-12-02.md
+            HeapCare.Local/qa/role-based-journey-real-oidc-acceptance-2026-12-02.md
           if-no-files-found: warn
           retention-days: 14
 
