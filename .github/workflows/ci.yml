@@ -919,6 +919,65 @@ jobs:
           Synthetic identities and records only. No production clinical permission activation or policy approval is implied.
           EOF
 
+      - name: Generate run-specific PASSED Patient Chart prescription-history QA note
+        if: success()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/patient-chart-prescription-history-real-oidc-acceptance-2026-12-02.md <<EOF
+          # Patient Chart prescription history — real-Keycloak acceptance
+
+          **Status:** PASSED
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          ## Passed acceptance
+          - Nine-service Docker Compose stack and API telemetry verification.
+          - Real Keycloak-issued synthetic identities and persisted multi-tenant workflows.
+          - PostgreSQL logical backup/restore smoke test with matching application-table row counts.
+          - Chromium Authorization Code + PKCE journey through the Clinical workspace.
+          - Historical prescription API request occurs only after explicit patient-identity confirmation and with the selected hospital/department context.
+          - Signed and cancelled prescription snapshots are displayed as read-only history; draft prescriptions are absent.
+          - The UI does not claim that a pending pharmacy hand-off is acknowledgement or dispensing.
+          - Firefox and WebKit authenticated accessibility baseline.
+          - Run-specific HTML reports and screenshots are included in this artifact.
+          - Isolated Compose services, CI-only secrets and volumes are removed.
+
+          ## Safety boundary
+          Synthetic identities and records only. This acceptance verifies the historical read workflow and its authorization boundary; it does not constitute clinical/pharmacy approval, dispensing, stock deduction, MAR, regulatory certification or production-readiness approval.
+          EOF
+
+      - name: Generate run-specific FAILED Patient Chart prescription-history QA note
+        if: failure()
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/patient-chart-prescription-history-real-oidc-acceptance-2026-12-02.md <<EOF
+          # Patient Chart prescription history — real-Keycloak acceptance
+
+          **Status:** FAILED / INCOMPLETE — NOT RELEASE ACCEPTANCE
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          The integrated acceptance did not complete successfully. Inspect the workflow logs, HTML reports, screenshots and failure diagnostics. Do not treat this artifact as passing evidence.
+
+          Synthetic identities and records only. No clinical/pharmacy approval or production readiness is implied.
+          EOF
+
       - name: Upload real-OIDC HTML reports, screenshots and QA notes
         if: always()
         uses: actions/upload-artifact@v4
@@ -929,6 +988,7 @@ jobs:
             HeapCare.Web/test-results-real-oidc/
             HeapCare.Local/qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md
             HeapCare.Local/qa/ipd-admission-request-real-oidc-acceptance-2026-12-01.md
+            HeapCare.Local/qa/patient-chart-prescription-history-real-oidc-acceptance-2026-12-02.md
           if-no-files-found: warn
           retention-days: 14
 
