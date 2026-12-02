@@ -378,7 +378,7 @@ jobs:
 
   full-stack-verify:
     name: Full nine-service Docker stack and API telemetry verification
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -393,7 +393,7 @@ jobs:
           repository: HeapCare/HeapCare.Api
           # E-prescription acceptance pins API #192's merge; IPD acceptance uses the current IPD implementation branch.
           # Other Local PRs/main runs use API main; manual dispatch may pin any exact ref.
-          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202' || github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '68d2d09977d01930e4cc9bf0ca82f44641c1a8c1') || (github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' && '68d2d09977d01930e4cc9bf0ca82f44641c1a8c1') || 'main' }}
+          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '68d2d09977d01930e4cc9bf0ca82f44641c1a8c1') || (github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' && '68d2d09977d01930e4cc9bf0ca82f44641c1a8c1') || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
@@ -478,7 +478,7 @@ jobs:
           echo "The OPD e-prescription migration is present in the selected API checkout."
 
       - name: Verify clinician governance browser candidate and account identity contract
-        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202') || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202'
+        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202') || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202') || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -490,7 +490,7 @@ jobs:
           echo "The exact API checkout exposes the membership identity key and the Web checkout includes the dual-control clinician governance journey."
 
       - name: Verify IPD admission-request migration is present on the selected API branch
-        if: (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' || github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202')) || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202'
+        if: (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' || github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202')) || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202') || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202'
         shell: bash
         run: |
           set -Eeuo pipefail
