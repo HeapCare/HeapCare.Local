@@ -535,8 +535,16 @@ jobs:
             --configuration Release -p:Version=1.0.2 -o "$feed"
           dotnet pack src/HeapCare.Observability.AspNetCore/HeapCare.Observability.AspNetCore.csproj \
             --configuration Release -p:Version=1.0.2 -o "$feed"
+          # Keep the prior package pair for older API branches, and include the
+          # current mainline pair consumed by API 1.0.3.
+          dotnet pack src/HeapCare.Observability/HeapCare.Observability.csproj \
+            --configuration Release -p:Version=1.0.3 -o "$feed"
+          dotnet pack src/HeapCare.Observability.AspNetCore/HeapCare.Observability.AspNetCore.csproj \
+            --configuration Release -p:Version=1.0.3 -o "$feed"
           test -s "$feed/HeapCare.Observability.1.0.2.nupkg"
           test -s "$feed/HeapCare.Observability.AspNetCore.1.0.2.nupkg"
+          test -s "$feed/HeapCare.Observability.1.0.3.nupkg"
+          test -s "$feed/HeapCare.Observability.AspNetCore.1.0.3.nupkg"
           cat > "$GITHUB_WORKSPACE/HeapCare.Api/NuGet.Config" <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <configuration>
@@ -815,6 +823,8 @@ jobs:
           - PatientRegistrar sees the permission-scoped outpatient journey guide in Reception.
           - ClinicalUser sees the clinical consultation guide; the real-Keycloak E2E accepts the explicit worklist states (Select department/date, Loading work, Work available, No work available, Load failed) and verifies patient identity remains hidden until encounter opening and explicit confirmation.
           - The seeded queue auto-load assertion verifies the authorized department/date worklist appears without clicking Refresh; explicit Refresh remains available as a recovery path.
+          - The API checkout includes the merged Observability 1.0.3 packages. API CI verifies W3C traceId and correlationId separation in ProblemDetails and request middleware; this Local run records the exact API SHA used by the nine-service stack.
+          - Do not treat API trace/log property tests or Jaeger span discovery alone as proof of full Elasticsearch log-to-span correlation across background workers; that remains a separate M36 acceptance gate.
           - FacilityViewer does not see the outpatient or clinical guide because those workspaces are not assigned.
           - Chromium real-Keycloak Authorization Code + PKCE browser suite passed, including all six persisted-role workspace baselines.
           - Firefox and WebKit authenticated accessibility baseline passed.
