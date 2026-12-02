@@ -378,7 +378,1147 @@ jobs:
 
   full-stack-verify:
     name: Full nine-service Docker stack and API telemetry verification
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || name: Local tooling validation
+on:
+  pull_request:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      api_ref:
+        description: "HeapCare.Api branch, tag or commit SHA for isolated full-stack acceptance"
+        required: false
+        default: main
+        type: string
+      web_ref:
+        description: "HeapCare.Web branch, tag or commit SHA for isolated full-stack acceptance"
+        required: false
+        default: main
+        type: string
+      observability_ref:
+        description: "HeapCare.Observability branch, tag or commit SHA"
+        required: false
+        default: main
+        type: string
+permissions:
+  contents: read
+
+concurrency:
+  group: heapcare-local-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate macOS shell script
+        run: bash -n local/scripts/start-macos.sh
+      - name: Validate local stack smoke script
+        run: bash -n local/scripts/verify-stack.sh
+      - name: Validate Windows PowerShell script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("local/scripts/start-windows.ps1", [ref]$tokens, [ref]$errors) > $null
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          $launcher = Get-Content "local/scripts/start-windows.ps1" -Raw
+          if ($launcher -notmatch 'docker-compose\.observability\.yml') { throw "Windows launcher must include the observability Compose overlay." }
+          if ($launcher -notmatch 'provision-kibana-data-view\.py') { throw "Windows launcher must provision the Kibana data view." }
+          if ($launcher -notmatch 'pg_isready') { throw "Windows launcher must verify PostgreSQL readiness." }
+          $stop = Get-Content "local/Stop HeapCare.bat" -Raw
+          if ($stop -notmatch 'docker-compose\.observability\.yml') { throw "Windows stop launcher must stop the observability overlay." }
+      - name: Validate local secret placeholders fail closed
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          env = Path("local/.env.example").read_text(encoding="utf-8")
+          compose = Path("local/docker-compose.yml").read_text(encoding="utf-8")
+          assert "KEYCLOAK_ADMIN_PASSWORD=replace-with-a-random-local-secret" in env
+          assert "POSTGRES_PASSWORD=replace-with-a-random-local-secret" in env
+          assert "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in local/.env}" in compose
+          assert "POSTGRES_PASSWORD:-compilecare-local-only" not in compose
+          assert "Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in local/.env}" in compose
+          assert "CSP_CONNECT_SRC=http://localhost:8081 http://keycloak.localhost:8082" in env
+          assert "CSP_FRAME_SRC=http://keycloak.localhost:8082" in env
+          assert "ALLOW_INSECURE_CSP_ORIGINS=true" in env
+          assert "CSP_CONNECT_SRC: ${CSP_CONNECT_SRC:-http://localhost:8081 http://keycloak.localhost:8082}" in compose
+          assert "CSP_FRAME_SRC: ${CSP_FRAME_SRC:-http://keycloak.localhost:8082}" in compose
+          assert 'ALLOW_INSECURE_CSP_ORIGINS: "true"' in compose
+          mac = Path("local/scripts/start-macos.sh").read_text(encoding="utf-8")
+          windows = Path("local/scripts/start-windows.ps1").read_text(encoding="utf-8")
+          assert 'NEW_LOCAL_ENV=true' in mac and '"$NEW_LOCAL_ENV" == "true"' in mac
+          assert '$NewLocalEnv = $true' in windows and '$NewLocalEnv -and' in windows
+          print("Local secrets use explicit placeholders and Compose refuses password fallbacks.")
+          PY
+      - name: Validate Keycloak realm import
+        run: |
+          python -m py_compile local/scripts/configure-keycloak.py local/scripts/provision-kibana-data-view.py local/scripts/verify-authenticated-tenancy.py
+          python -m json.tool local/keycloak/compilecare-realm.json > /dev/null
+          python - <<'PY'
+          import json
+          with open("local/keycloak/compilecare-realm.json", encoding="utf-8") as file:
+              realm = json.load(file)
+          assert realm["realm"] == "compilecare"
+          client = next(item for item in realm["clients"] if item["clientId"] == "compilecare-web")
+          assert client["publicClient"] is True
+          assert client["attributes"]["pkce.code.challenge.method"] == "S256"
+          scope = next(item for item in realm["clientScopes"] if item["name"] == "compilecare-api-audience")
+          mapper = next(item for item in scope["protocolMappers"] if item["protocolMapper"] == "oidc-audience-mapper")
+          assert mapper["config"]["included.custom.audience"] == "compilecare-api"
+          assert mapper["config"]["access.token.claim"] == "true"
+          assert mapper["config"]["id.token.claim"] == "false"
+          assert "basic" in client["defaultClientScopes"]
+          assert "compilecare-api-audience" in client["defaultClientScopes"]
+          assert "profile" in client["defaultClientScopes"]
+          assert "email" in client["defaultClientScopes"]
+          profile = next(item for item in realm["clientScopes"] if item["name"] == "profile")
+          email = next(item for item in realm["clientScopes"] if item["name"] == "email")
+          assert any(mapper["config"].get("claim.name") == "given_name" for mapper in profile["protocolMappers"])
+          assert any(mapper["config"].get("claim.name") == "email" for mapper in email["protocolMappers"])
+          custom_scope_names = {scope["name"] for scope in realm["clientScopes"]}
+          assert all(name in custom_scope_names or name == "basic" for name in client["defaultClientScopes"])
+          PY
+      - name: Smoke-test Keycloak realm import in Docker
+        run: |
+          docker run -d --name heapcare-keycloak-ci \
+            -p 127.0.0.1:8082:8082 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD=LocalOnly-CI-Password-123! \
+            -e KC_HTTP_ENABLED=true \
+            -e KC_HOSTNAME=http://keycloak.localhost:8082 \
+            -e KC_HOSTNAME_STRICT=true \
+            -e KC_HOSTNAME_STRICT_HTTPS=false \
+            -e KC_HEALTH_ENABLED=true \
+            -v "$GITHUB_WORKSPACE/local/keycloak/compilecare-realm.json:/opt/keycloak/data/import/compilecare-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.2.5 start-dev --http-port=8082 --import-realm
+          ready=false
+          for attempt in $(seq 1 90); do
+            if curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+              http://keycloak.localhost:8082/realms/compilecare/.well-known/openid-configuration \
+              -o "$RUNNER_TEMP/heapcare-oidc.json"; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "true" ]; then
+            docker logs heapcare-keycloak-ci
+            exit 1
+          fi
+          python - <<'PY'
+          import json
+          with open(__import__("os").path.join(__import__("os").environ["RUNNER_TEMP"], "heapcare-oidc.json"), encoding="utf-8") as file:
+              discovery = json.load(file)
+          assert discovery["issuer"] == "http://keycloak.localhost:8082/realms/compilecare", discovery["issuer"]
+          assert discovery["authorization_endpoint"].endswith("/protocol/openid-connect/auth")
+          assert discovery["jwks_uri"].endswith("/protocol/openid-connect/certs")
+          print("Keycloak realm import and OIDC discovery verified.")
+          PY
+          echo "127.0.0.1 keycloak.localhost" | sudo tee -a /etc/hosts > /dev/null
+          KEYCLOAK_ADMIN_PASSWORD=LocalOnly-CI-Password-123! python3 local/scripts/configure-keycloak.py local/.env.example --base-url http://keycloak.localhost:8082
+
+          admin_token="$(curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -d grant_type=password -d client_id=admin-cli \
+            -d username=admin -d password=LocalOnly-CI-Password-123! \
+            http://keycloak.localhost:8082/realms/master/protocol/openid-connect/token | jq -r .access_token)"
+          export KEYCLOAK_ADMIN_TOKEN="$admin_token"
+          # Simulate an already-initialized Keycloak volume with stale redirect URIs.
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients?clientId=compilecare-web" \
+            -o "$RUNNER_TEMP/heapcare-web-client-before-reconcile.json"
+          client_id="$(jq -r '.[0].id' "$RUNNER_TEMP/heapcare-web-client-before-reconcile.json")"
+          jq '.[0] | .redirectUris = (.redirectUris | map(select(. != "http://localhost:8080/auth/silent-callback")))' \
+            "$RUNNER_TEMP/heapcare-web-client-before-reconcile.json" > "$RUNNER_TEMP/heapcare-web-client-stale.json"
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -X PUT -H "Authorization: Bearer $admin_token" -H "Content-Type: application/json" \
+            --data-binary @"$RUNNER_TEMP/heapcare-web-client-stale.json" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients/$client_id"
+
+          KEYCLOAK_ADMIN_PASSWORD=LocalOnly-CI-Password-123! python3 local/scripts/configure-keycloak.py local/.env.example --base-url http://keycloak.localhost:8082
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients?clientId=compilecare-web" \
+            -o "$RUNNER_TEMP/heapcare-web-client-after-reconcile.json"
+          python - <<'PY'
+          import json, os
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "heapcare-web-client-after-reconcile.json"), encoding="utf-8") as file:
+              clients = json.load(file)
+          assert len(clients) == 1, clients
+          redirect_uris = set(clients[0].get("redirectUris", []))
+          assert "http://localhost:8080/auth/callback" in redirect_uris, redirect_uris
+          assert "http://localhost:8080/auth/silent-callback" in redirect_uris, redirect_uris
+          print("Existing Keycloak client redirect URIs reconciled without resetting the realm.")
+          PY
+
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            http://keycloak.localhost:8082/admin/realms/compilecare/client-scopes \
+            -o "$RUNNER_TEMP/heapcare-client-scopes.json"
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients?clientId=compilecare-web" \
+            -o "$RUNNER_TEMP/heapcare-web-client.json"
+          python - <<'PY'
+          import json, os
+          root = os.environ["RUNNER_TEMP"]
+          with open(os.path.join(root, "heapcare-client-scopes.json"), encoding="utf-8") as f:
+              scopes = {item["name"]: item for item in json.load(f)}
+          assert "profile" in scopes and "email" in scopes and "compilecare-api-audience" in scopes
+          profile_claims = {m.get("config", {}).get("claim.name") for m in scopes["profile"].get("protocolMappers", [])}
+          email_claims = {m.get("config", {}).get("claim.name") for m in scopes["email"].get("protocolMappers", [])}
+          assert "given_name" in profile_claims and "family_name" in profile_claims
+          assert "email" in email_claims
+          with open(os.path.join(root, "heapcare-web-client.json"), encoding="utf-8") as f:
+              clients = json.load(f)
+          assert len(clients) == 1, clients
+          client_id = clients[0]["id"]
+          import subprocess
+          defaults = subprocess.check_output([
+              "curl", "--silent", "--show-error", "--fail",
+              "--resolve", "keycloak.localhost:8082:127.0.0.1",
+              "-H", "Authorization: Bearer " + os.environ["KEYCLOAK_ADMIN_TOKEN"],
+              f"http://keycloak.localhost:8082/admin/realms/compilecare/clients/{client_id}/default-client-scopes"
+          ], text=True)
+          default_names = {item["name"] for item in json.loads(defaults)}
+          assert {"basic", "profile", "email", "compilecare-api-audience"}.issubset(default_names), default_names
+          print("Keycloak profile/email claims and default API audience scope verified.")
+          PY
+          docker rm -f heapcare-keycloak-ci
+      - name: Validate OpenTelemetry Collector configuration
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/local/observability/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro" \
+            otel/opentelemetry-collector:0.165.0 \
+            validate --config=/etc/otel-collector-config.yaml
+      - name: Validate Docker Compose configuration
+        run: |
+          mkdir -p local/.secrets "$RUNNER_TEMP/HeapCare.Web"
+          printf 'Username=ci;Password=placeholder;ValidAuthenticationTypes=Basic' > local/.secrets/nuget-source-credentials
+          HEAPCARE_API_PATH="$GITHUB_WORKSPACE" HEAPCARE_WEB_PATH="$RUNNER_TEMP/HeapCare.Web" docker compose --env-file local/.env.example -f local/docker-compose.yml config --quiet
+          HEAPCARE_API_PATH="$GITHUB_WORKSPACE" HEAPCARE_WEB_PATH="$RUNNER_TEMP/HeapCare.Web" docker compose --env-file local/.env.example -f local/docker-compose.yml -f local/docker-compose.observability.yml config --quiet
+          rm -rf local/.secrets
+      - name: Run Docker observability pipeline smoke test
+        run: |
+          set -euo pipefail
+          mkdir -p local/.secrets "$RUNNER_TEMP/HeapCare.Web"
+          printf 'Username=ci;Password=placeholder;ValidAuthenticationTypes=Basic' > local/.secrets/nuget-source-credentials
+          export HEAPCARE_API_PATH="$GITHUB_WORKSPACE"
+          export HEAPCARE_WEB_PATH="$RUNNER_TEMP/HeapCare.Web"
+          compose=(--project-name heapcare-observability-ci --env-file local/.env.example -f local/docker-compose.yml -f local/docker-compose.observability.yml)
+          cleanup() {
+            docker compose "${compose[@]}" down --volumes --remove-orphans || true
+            rm -rf local/.secrets
+          }
+          trap cleanup EXIT
+
+          # Start only the observability services; the API image is not needed for this backend pipeline smoke.
+          docker compose "${compose[@]}" up -d otel-collector jaeger prometheus elasticsearch kibana
+
+          python - <<'PY'
+          import json
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          def request(url, method="GET", payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              headers = {"Accept": "application/json"}
+              if data is not None:
+                  headers["Content-Type"] = "application/json"
+              req = urllib.request.Request(url, data=data, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=5) as response:
+                  body = response.read()
+                  return json.loads(body) if body and "json" in response.headers.get("Content-Type", "") else body
+
+          def wait_for(url, label, attempts=90):
+              last = None
+              for _ in range(attempts):
+                  try:
+                      request(url)
+                      print(f"{label} is ready")
+                      return
+                  except Exception as error:
+                      last = error
+                      time.sleep(2)
+              raise RuntimeError(f"{label} did not become ready: {last}")
+
+          wait_for("http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=1s", "Elasticsearch")
+          wait_for("http://localhost:5601/api/status", "Kibana")
+          import subprocess, sys
+          subprocess.run(
+              [sys.executable, "local/scripts/provision-kibana-data-view.py", "--base-url", "http://localhost:5601"],
+              check=True,
+          )
+          data_views = request("http://localhost:5601/api/data_views")
+          assert any(
+              view.get("title") == "heapcare-logs-*"
+              for view in data_views.get("data_view", [])
+          ), "HeapCare Logs Kibana data view was not provisioned"
+          wait_for("http://localhost:9090/-/ready", "Prometheus")
+          wait_for("http://localhost:16686/", "Jaeger")
+          wait_for("http://localhost:8889/metrics", "OpenTelemetry Collector Prometheus exporter")
+
+          now = time.time_ns()
+          start = str(now - 1_000_000_000)
+          end = str(now)
+          trace_id = "0102030405060708090a0b0c0d0e0f10"
+          span_id = "0102030405060708"
+
+          metrics_payload = {
+              "resourceMetrics": [{
+                  "resource": {"attributes": [
+                      {"key": "service.name", "value": {"stringValue": "HeapCare.Api.CI"}}
+                  ]},
+                  "scopeMetrics": [{
+                      "scope": {"name": "heapcare-ci-smoke"},
+                      "metrics": [{
+                          "name": "heapcare_ci_smoke_total",
+                          "sum": {
+                              "dataPoints": [{
+                                  "attributes": [{"key": "scenario", "value": {"stringValue": "docker-overlay"}}],
+                                  "startTimeUnixNano": start,
+                                  "timeUnixNano": end,
+                                  "asInt": "1"
+                              }],
+                              "aggregationTemporality": 2,
+                              "isMonotonic": True
+                          }
+                      }]
+                  }]
+              }]
+          }
+          request("http://localhost:4318/v1/metrics", "POST", metrics_payload)
+
+          traces_payload = {
+              "resourceSpans": [{
+                  "resource": {"attributes": [
+                      {"key": "service.name", "value": {"stringValue": "HeapCare.Api.CI"}}
+                  ]},
+                  "scopeSpans": [{
+                      "scope": {"name": "heapcare-ci-smoke"},
+                      "spans": [{
+                          "traceId": trace_id,
+                          "spanId": span_id,
+                          "name": "heapcare-observability-ci-smoke",
+                          "kind": 1,
+                          "startTimeUnixNano": start,
+                          "endTimeUnixNano": end,
+                          "status": {"code": 1}
+                      }]
+                  }]
+              }]
+          }
+          request("http://localhost:4318/v1/traces", "POST", traces_payload)
+
+          log_payload = {
+              "@timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "service": "HeapCare.Api.CI",
+              "message": "Synthetic HeapCare observability pipeline smoke",
+              "correlation_id": "ci-observability-smoke"
+          }
+          request("http://localhost:9200/heapcare-logs-ci-smoke/_doc", "POST", log_payload)
+
+          # Wait for the collector scrape and verify the sample metric is queryable.
+          metric_query = urllib.parse.quote("heapcare_ci_smoke_total")
+          metric_result = None
+          for _ in range(30):
+              try:
+                  result = request(f"http://localhost:9090/api/v1/query?query={metric_query}")
+                  if result.get("data", {}).get("result"):
+                      metric_result = result
+                      break
+              except Exception:
+                  pass
+              time.sleep(2)
+          assert metric_result is not None, "Synthetic OTLP metric was not queryable in Prometheus"
+
+          # Verify that the synthetic trace reached Jaeger.
+          trace_result = None
+          for _ in range(30):
+              try:
+                  result = request(f"http://localhost:16686/api/v3/traces/{trace_id}")
+                  trace_payload = result.get("result", {})
+                  if trace_payload.get("resourceSpans"):
+                      trace_result = trace_payload
+                      break
+              except Exception:
+                  pass
+              time.sleep(2)
+          assert trace_result is not None, "Synthetic OTLP trace was not queryable in Jaeger's v3 trace API"
+
+          # Verify Elasticsearch accepted and can return a synthetic log record.
+          log_result = request("http://localhost:9200/heapcare-logs-ci-smoke/_search?q=correlation_id:ci-observability-smoke")
+          assert log_result.get("hits", {}).get("total", {}).get("value", 0) > 0, "Synthetic log record was not queryable in Elasticsearch"
+
+          print("Verified OTLP metrics -> Prometheus, OTLP traces -> Jaeger, and synthetic logs -> Elasticsearch; Kibana and all backends are ready.")
+          PY
+
+  full-stack-verify:
+    name: Full nine-service Docker stack and API telemetry verification
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || name: Local tooling validation
+on:
+  pull_request:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      api_ref:
+        description: "HeapCare.Api branch, tag or commit SHA for isolated full-stack acceptance"
+        required: false
+        default: main
+        type: string
+      web_ref:
+        description: "HeapCare.Web branch, tag or commit SHA for isolated full-stack acceptance"
+        required: false
+        default: main
+        type: string
+      observability_ref:
+        description: "HeapCare.Observability branch, tag or commit SHA"
+        required: false
+        default: main
+        type: string
+permissions:
+  contents: read
+
+concurrency:
+  group: heapcare-local-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate macOS shell script
+        run: bash -n local/scripts/start-macos.sh
+      - name: Validate local stack smoke script
+        run: bash -n local/scripts/verify-stack.sh
+      - name: Validate Windows PowerShell script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("local/scripts/start-windows.ps1", [ref]$tokens, [ref]$errors) > $null
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          $launcher = Get-Content "local/scripts/start-windows.ps1" -Raw
+          if ($launcher -notmatch 'docker-compose\.observability\.yml') { throw "Windows launcher must include the observability Compose overlay." }
+          if ($launcher -notmatch 'provision-kibana-data-view\.py') { throw "Windows launcher must provision the Kibana data view." }
+          if ($launcher -notmatch 'pg_isready') { throw "Windows launcher must verify PostgreSQL readiness." }
+          $stop = Get-Content "local/Stop HeapCare.bat" -Raw
+          if ($stop -notmatch 'docker-compose\.observability\.yml') { throw "Windows stop launcher must stop the observability overlay." }
+      - name: Validate local secret placeholders fail closed
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          env = Path("local/.env.example").read_text(encoding="utf-8")
+          compose = Path("local/docker-compose.yml").read_text(encoding="utf-8")
+          assert "KEYCLOAK_ADMIN_PASSWORD=replace-with-a-random-local-secret" in env
+          assert "POSTGRES_PASSWORD=replace-with-a-random-local-secret" in env
+          assert "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in local/.env}" in compose
+          assert "POSTGRES_PASSWORD:-compilecare-local-only" not in compose
+          assert "Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in local/.env}" in compose
+          assert "CSP_CONNECT_SRC=http://localhost:8081 http://keycloak.localhost:8082" in env
+          assert "CSP_FRAME_SRC=http://keycloak.localhost:8082" in env
+          assert "ALLOW_INSECURE_CSP_ORIGINS=true" in env
+          assert "CSP_CONNECT_SRC: ${CSP_CONNECT_SRC:-http://localhost:8081 http://keycloak.localhost:8082}" in compose
+          assert "CSP_FRAME_SRC: ${CSP_FRAME_SRC:-http://keycloak.localhost:8082}" in compose
+          assert 'ALLOW_INSECURE_CSP_ORIGINS: "true"' in compose
+          mac = Path("local/scripts/start-macos.sh").read_text(encoding="utf-8")
+          windows = Path("local/scripts/start-windows.ps1").read_text(encoding="utf-8")
+          assert 'NEW_LOCAL_ENV=true' in mac and '"$NEW_LOCAL_ENV" == "true"' in mac
+          assert '$NewLocalEnv = $true' in windows and '$NewLocalEnv -and' in windows
+          print("Local secrets use explicit placeholders and Compose refuses password fallbacks.")
+          PY
+      - name: Validate Keycloak realm import
+        run: |
+          python -m py_compile local/scripts/configure-keycloak.py local/scripts/provision-kibana-data-view.py local/scripts/verify-authenticated-tenancy.py
+          python -m json.tool local/keycloak/compilecare-realm.json > /dev/null
+          python - <<'PY'
+          import json
+          with open("local/keycloak/compilecare-realm.json", encoding="utf-8") as file:
+              realm = json.load(file)
+          assert realm["realm"] == "compilecare"
+          client = next(item for item in realm["clients"] if item["clientId"] == "compilecare-web")
+          assert client["publicClient"] is True
+          assert client["attributes"]["pkce.code.challenge.method"] == "S256"
+          scope = next(item for item in realm["clientScopes"] if item["name"] == "compilecare-api-audience")
+          mapper = next(item for item in scope["protocolMappers"] if item["protocolMapper"] == "oidc-audience-mapper")
+          assert mapper["config"]["included.custom.audience"] == "compilecare-api"
+          assert mapper["config"]["access.token.claim"] == "true"
+          assert mapper["config"]["id.token.claim"] == "false"
+          assert "basic" in client["defaultClientScopes"]
+          assert "compilecare-api-audience" in client["defaultClientScopes"]
+          assert "profile" in client["defaultClientScopes"]
+          assert "email" in client["defaultClientScopes"]
+          profile = next(item for item in realm["clientScopes"] if item["name"] == "profile")
+          email = next(item for item in realm["clientScopes"] if item["name"] == "email")
+          assert any(mapper["config"].get("claim.name") == "given_name" for mapper in profile["protocolMappers"])
+          assert any(mapper["config"].get("claim.name") == "email" for mapper in email["protocolMappers"])
+          custom_scope_names = {scope["name"] for scope in realm["clientScopes"]}
+          assert all(name in custom_scope_names or name == "basic" for name in client["defaultClientScopes"])
+          PY
+      - name: Smoke-test Keycloak realm import in Docker
+        run: |
+          docker run -d --name heapcare-keycloak-ci \
+            -p 127.0.0.1:8082:8082 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD=LocalOnly-CI-Password-123! \
+            -e KC_HTTP_ENABLED=true \
+            -e KC_HOSTNAME=http://keycloak.localhost:8082 \
+            -e KC_HOSTNAME_STRICT=true \
+            -e KC_HOSTNAME_STRICT_HTTPS=false \
+            -e KC_HEALTH_ENABLED=true \
+            -v "$GITHUB_WORKSPACE/local/keycloak/compilecare-realm.json:/opt/keycloak/data/import/compilecare-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.2.5 start-dev --http-port=8082 --import-realm
+          ready=false
+          for attempt in $(seq 1 90); do
+            if curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+              http://keycloak.localhost:8082/realms/compilecare/.well-known/openid-configuration \
+              -o "$RUNNER_TEMP/heapcare-oidc.json"; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "true" ]; then
+            docker logs heapcare-keycloak-ci
+            exit 1
+          fi
+          python - <<'PY'
+          import json
+          with open(__import__("os").path.join(__import__("os").environ["RUNNER_TEMP"], "heapcare-oidc.json"), encoding="utf-8") as file:
+              discovery = json.load(file)
+          assert discovery["issuer"] == "http://keycloak.localhost:8082/realms/compilecare", discovery["issuer"]
+          assert discovery["authorization_endpoint"].endswith("/protocol/openid-connect/auth")
+          assert discovery["jwks_uri"].endswith("/protocol/openid-connect/certs")
+          print("Keycloak realm import and OIDC discovery verified.")
+          PY
+          echo "127.0.0.1 keycloak.localhost" | sudo tee -a /etc/hosts > /dev/null
+          KEYCLOAK_ADMIN_PASSWORD=LocalOnly-CI-Password-123! python3 local/scripts/configure-keycloak.py local/.env.example --base-url http://keycloak.localhost:8082
+
+          admin_token="$(curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -d grant_type=password -d client_id=admin-cli \
+            -d username=admin -d password=LocalOnly-CI-Password-123! \
+            http://keycloak.localhost:8082/realms/master/protocol/openid-connect/token | jq -r .access_token)"
+          export KEYCLOAK_ADMIN_TOKEN="$admin_token"
+          # Simulate an already-initialized Keycloak volume with stale redirect URIs.
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients?clientId=compilecare-web" \
+            -o "$RUNNER_TEMP/heapcare-web-client-before-reconcile.json"
+          client_id="$(jq -r '.[0].id' "$RUNNER_TEMP/heapcare-web-client-before-reconcile.json")"
+          jq '.[0] | .redirectUris = (.redirectUris | map(select(. != "http://localhost:8080/auth/silent-callback")))' \
+            "$RUNNER_TEMP/heapcare-web-client-before-reconcile.json" > "$RUNNER_TEMP/heapcare-web-client-stale.json"
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -X PUT -H "Authorization: Bearer $admin_token" -H "Content-Type: application/json" \
+            --data-binary @"$RUNNER_TEMP/heapcare-web-client-stale.json" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients/$client_id"
+
+          KEYCLOAK_ADMIN_PASSWORD=LocalOnly-CI-Password-123! python3 local/scripts/configure-keycloak.py local/.env.example --base-url http://keycloak.localhost:8082
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients?clientId=compilecare-web" \
+            -o "$RUNNER_TEMP/heapcare-web-client-after-reconcile.json"
+          python - <<'PY'
+          import json, os
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "heapcare-web-client-after-reconcile.json"), encoding="utf-8") as file:
+              clients = json.load(file)
+          assert len(clients) == 1, clients
+          redirect_uris = set(clients[0].get("redirectUris", []))
+          assert "http://localhost:8080/auth/callback" in redirect_uris, redirect_uris
+          assert "http://localhost:8080/auth/silent-callback" in redirect_uris, redirect_uris
+          print("Existing Keycloak client redirect URIs reconciled without resetting the realm.")
+          PY
+
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            http://keycloak.localhost:8082/admin/realms/compilecare/client-scopes \
+            -o "$RUNNER_TEMP/heapcare-client-scopes.json"
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients?clientId=compilecare-web" \
+            -o "$RUNNER_TEMP/heapcare-web-client.json"
+          python - <<'PY'
+          import json, os
+          root = os.environ["RUNNER_TEMP"]
+          with open(os.path.join(root, "heapcare-client-scopes.json"), encoding="utf-8") as f:
+              scopes = {item["name"]: item for item in json.load(f)}
+          assert "profile" in scopes and "email" in scopes and "compilecare-api-audience" in scopes
+          profile_claims = {m.get("config", {}).get("claim.name") for m in scopes["profile"].get("protocolMappers", [])}
+          email_claims = {m.get("config", {}).get("claim.name") for m in scopes["email"].get("protocolMappers", [])}
+          assert "given_name" in profile_claims and "family_name" in profile_claims
+          assert "email" in email_claims
+          with open(os.path.join(root, "heapcare-web-client.json"), encoding="utf-8") as f:
+              clients = json.load(f)
+          assert len(clients) == 1, clients
+          client_id = clients[0]["id"]
+          import subprocess
+          defaults = subprocess.check_output([
+              "curl", "--silent", "--show-error", "--fail",
+              "--resolve", "keycloak.localhost:8082:127.0.0.1",
+              "-H", "Authorization: Bearer " + os.environ["KEYCLOAK_ADMIN_TOKEN"],
+              f"http://keycloak.localhost:8082/admin/realms/compilecare/clients/{client_id}/default-client-scopes"
+          ], text=True)
+          default_names = {item["name"] for item in json.loads(defaults)}
+          assert {"basic", "profile", "email", "compilecare-api-audience"}.issubset(default_names), default_names
+          print("Keycloak profile/email claims and default API audience scope verified.")
+          PY
+          docker rm -f heapcare-keycloak-ci
+      - name: Validate OpenTelemetry Collector configuration
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/local/observability/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro" \
+            otel/opentelemetry-collector:0.165.0 \
+            validate --config=/etc/otel-collector-config.yaml
+      - name: Validate Docker Compose configuration
+        run: |
+          mkdir -p local/.secrets "$RUNNER_TEMP/HeapCare.Web"
+          printf 'Username=ci;Password=placeholder;ValidAuthenticationTypes=Basic' > local/.secrets/nuget-source-credentials
+          HEAPCARE_API_PATH="$GITHUB_WORKSPACE" HEAPCARE_WEB_PATH="$RUNNER_TEMP/HeapCare.Web" docker compose --env-file local/.env.example -f local/docker-compose.yml config --quiet
+          HEAPCARE_API_PATH="$GITHUB_WORKSPACE" HEAPCARE_WEB_PATH="$RUNNER_TEMP/HeapCare.Web" docker compose --env-file local/.env.example -f local/docker-compose.yml -f local/docker-compose.observability.yml config --quiet
+          rm -rf local/.secrets
+      - name: Run Docker observability pipeline smoke test
+        run: |
+          set -euo pipefail
+          mkdir -p local/.secrets "$RUNNER_TEMP/HeapCare.Web"
+          printf 'Username=ci;Password=placeholder;ValidAuthenticationTypes=Basic' > local/.secrets/nuget-source-credentials
+          export HEAPCARE_API_PATH="$GITHUB_WORKSPACE"
+          export HEAPCARE_WEB_PATH="$RUNNER_TEMP/HeapCare.Web"
+          compose=(--project-name heapcare-observability-ci --env-file local/.env.example -f local/docker-compose.yml -f local/docker-compose.observability.yml)
+          cleanup() {
+            docker compose "${compose[@]}" down --volumes --remove-orphans || true
+            rm -rf local/.secrets
+          }
+          trap cleanup EXIT
+
+          # Start only the observability services; the API image is not needed for this backend pipeline smoke.
+          docker compose "${compose[@]}" up -d otel-collector jaeger prometheus elasticsearch kibana
+
+          python - <<'PY'
+          import json
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          def request(url, method="GET", payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              headers = {"Accept": "application/json"}
+              if data is not None:
+                  headers["Content-Type"] = "application/json"
+              req = urllib.request.Request(url, data=data, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=5) as response:
+                  body = response.read()
+                  return json.loads(body) if body and "json" in response.headers.get("Content-Type", "") else body
+
+          def wait_for(url, label, attempts=90):
+              last = None
+              for _ in range(attempts):
+                  try:
+                      request(url)
+                      print(f"{label} is ready")
+                      return
+                  except Exception as error:
+                      last = error
+                      time.sleep(2)
+              raise RuntimeError(f"{label} did not become ready: {last}")
+
+          wait_for("http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=1s", "Elasticsearch")
+          wait_for("http://localhost:5601/api/status", "Kibana")
+          import subprocess, sys
+          subprocess.run(
+              [sys.executable, "local/scripts/provision-kibana-data-view.py", "--base-url", "http://localhost:5601"],
+              check=True,
+          )
+          data_views = request("http://localhost:5601/api/data_views")
+          assert any(
+              view.get("title") == "heapcare-logs-*"
+              for view in data_views.get("data_view", [])
+          ), "HeapCare Logs Kibana data view was not provisioned"
+          wait_for("http://localhost:9090/-/ready", "Prometheus")
+          wait_for("http://localhost:16686/", "Jaeger")
+          wait_for("http://localhost:8889/metrics", "OpenTelemetry Collector Prometheus exporter")
+
+          now = time.time_ns()
+          start = str(now - 1_000_000_000)
+          end = str(now)
+          trace_id = "0102030405060708090a0b0c0d0e0f10"
+          span_id = "0102030405060708"
+
+          metrics_payload = {
+              "resourceMetrics": [{
+                  "resource": {"attributes": [
+                      {"key": "service.name", "value": {"stringValue": "HeapCare.Api.CI"}}
+                  ]},
+                  "scopeMetrics": [{
+                      "scope": {"name": "heapcare-ci-smoke"},
+                      "metrics": [{
+                          "name": "heapcare_ci_smoke_total",
+                          "sum": {
+                              "dataPoints": [{
+                                  "attributes": [{"key": "scenario", "value": {"stringValue": "docker-overlay"}}],
+                                  "startTimeUnixNano": start,
+                                  "timeUnixNano": end,
+                                  "asInt": "1"
+                              }],
+                              "aggregationTemporality": 2,
+                              "isMonotonic": True
+                          }
+                      }]
+                  }]
+              }]
+          }
+          request("http://localhost:4318/v1/metrics", "POST", metrics_payload)
+
+          traces_payload = {
+              "resourceSpans": [{
+                  "resource": {"attributes": [
+                      {"key": "service.name", "value": {"stringValue": "HeapCare.Api.CI"}}
+                  ]},
+                  "scopeSpans": [{
+                      "scope": {"name": "heapcare-ci-smoke"},
+                      "spans": [{
+                          "traceId": trace_id,
+                          "spanId": span_id,
+                          "name": "heapcare-observability-ci-smoke",
+                          "kind": 1,
+                          "startTimeUnixNano": start,
+                          "endTimeUnixNano": end,
+                          "status": {"code": 1}
+                      }]
+                  }]
+              }]
+          }
+          request("http://localhost:4318/v1/traces", "POST", traces_payload)
+
+          log_payload = {
+              "@timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "service": "HeapCare.Api.CI",
+              "message": "Synthetic HeapCare observability pipeline smoke",
+              "correlation_id": "ci-observability-smoke"
+          }
+          request("http://localhost:9200/heapcare-logs-ci-smoke/_doc", "POST", log_payload)
+
+          # Wait for the collector scrape and verify the sample metric is queryable.
+          metric_query = urllib.parse.quote("heapcare_ci_smoke_total")
+          metric_result = None
+          for _ in range(30):
+              try:
+                  result = request(f"http://localhost:9090/api/v1/query?query={metric_query}")
+                  if result.get("data", {}).get("result"):
+                      metric_result = result
+                      break
+              except Exception:
+                  pass
+              time.sleep(2)
+          assert metric_result is not None, "Synthetic OTLP metric was not queryable in Prometheus"
+
+          # Verify that the synthetic trace reached Jaeger.
+          trace_result = None
+          for _ in range(30):
+              try:
+                  result = request(f"http://localhost:16686/api/v3/traces/{trace_id}")
+                  trace_payload = result.get("result", {})
+                  if trace_payload.get("resourceSpans"):
+                      trace_result = trace_payload
+                      break
+              except Exception:
+                  pass
+              time.sleep(2)
+          assert trace_result is not None, "Synthetic OTLP trace was not queryable in Jaeger's v3 trace API"
+
+          # Verify Elasticsearch accepted and can return a synthetic log record.
+          log_result = request("http://localhost:9200/heapcare-logs-ci-smoke/_search?q=correlation_id:ci-observability-smoke")
+          assert log_result.get("hits", {}).get("total", {}).get("value", 0) > 0, "Synthetic log record was not queryable in Elasticsearch"
+
+          print("Verified OTLP metrics -> Prometheus, OTLP traces -> Jaeger, and synthetic logs -> Elasticsearch; Kibana and all backends are ready.")
+          PY
+
+  full-stack-verify:
+    name: Full nine-service Docker stack and API telemetry verification
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || name: Local tooling validation
+on:
+  pull_request:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      api_ref:
+        description: "HeapCare.Api branch, tag or commit SHA for isolated full-stack acceptance"
+        required: false
+        default: main
+        type: string
+      web_ref:
+        description: "HeapCare.Web branch, tag or commit SHA for isolated full-stack acceptance"
+        required: false
+        default: main
+        type: string
+      observability_ref:
+        description: "HeapCare.Observability branch, tag or commit SHA"
+        required: false
+        default: main
+        type: string
+permissions:
+  contents: read
+
+concurrency:
+  group: heapcare-local-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate macOS shell script
+        run: bash -n local/scripts/start-macos.sh
+      - name: Validate local stack smoke script
+        run: bash -n local/scripts/verify-stack.sh
+      - name: Validate Windows PowerShell script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("local/scripts/start-windows.ps1", [ref]$tokens, [ref]$errors) > $null
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          $launcher = Get-Content "local/scripts/start-windows.ps1" -Raw
+          if ($launcher -notmatch 'docker-compose\.observability\.yml') { throw "Windows launcher must include the observability Compose overlay." }
+          if ($launcher -notmatch 'provision-kibana-data-view\.py') { throw "Windows launcher must provision the Kibana data view." }
+          if ($launcher -notmatch 'pg_isready') { throw "Windows launcher must verify PostgreSQL readiness." }
+          $stop = Get-Content "local/Stop HeapCare.bat" -Raw
+          if ($stop -notmatch 'docker-compose\.observability\.yml') { throw "Windows stop launcher must stop the observability overlay." }
+      - name: Validate local secret placeholders fail closed
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          env = Path("local/.env.example").read_text(encoding="utf-8")
+          compose = Path("local/docker-compose.yml").read_text(encoding="utf-8")
+          assert "KEYCLOAK_ADMIN_PASSWORD=replace-with-a-random-local-secret" in env
+          assert "POSTGRES_PASSWORD=replace-with-a-random-local-secret" in env
+          assert "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in local/.env}" in compose
+          assert "POSTGRES_PASSWORD:-compilecare-local-only" not in compose
+          assert "Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in local/.env}" in compose
+          assert "CSP_CONNECT_SRC=http://localhost:8081 http://keycloak.localhost:8082" in env
+          assert "CSP_FRAME_SRC=http://keycloak.localhost:8082" in env
+          assert "ALLOW_INSECURE_CSP_ORIGINS=true" in env
+          assert "CSP_CONNECT_SRC: ${CSP_CONNECT_SRC:-http://localhost:8081 http://keycloak.localhost:8082}" in compose
+          assert "CSP_FRAME_SRC: ${CSP_FRAME_SRC:-http://keycloak.localhost:8082}" in compose
+          assert 'ALLOW_INSECURE_CSP_ORIGINS: "true"' in compose
+          mac = Path("local/scripts/start-macos.sh").read_text(encoding="utf-8")
+          windows = Path("local/scripts/start-windows.ps1").read_text(encoding="utf-8")
+          assert 'NEW_LOCAL_ENV=true' in mac and '"$NEW_LOCAL_ENV" == "true"' in mac
+          assert '$NewLocalEnv = $true' in windows and '$NewLocalEnv -and' in windows
+          print("Local secrets use explicit placeholders and Compose refuses password fallbacks.")
+          PY
+      - name: Validate Keycloak realm import
+        run: |
+          python -m py_compile local/scripts/configure-keycloak.py local/scripts/provision-kibana-data-view.py local/scripts/verify-authenticated-tenancy.py
+          python -m json.tool local/keycloak/compilecare-realm.json > /dev/null
+          python - <<'PY'
+          import json
+          with open("local/keycloak/compilecare-realm.json", encoding="utf-8") as file:
+              realm = json.load(file)
+          assert realm["realm"] == "compilecare"
+          client = next(item for item in realm["clients"] if item["clientId"] == "compilecare-web")
+          assert client["publicClient"] is True
+          assert client["attributes"]["pkce.code.challenge.method"] == "S256"
+          scope = next(item for item in realm["clientScopes"] if item["name"] == "compilecare-api-audience")
+          mapper = next(item for item in scope["protocolMappers"] if item["protocolMapper"] == "oidc-audience-mapper")
+          assert mapper["config"]["included.custom.audience"] == "compilecare-api"
+          assert mapper["config"]["access.token.claim"] == "true"
+          assert mapper["config"]["id.token.claim"] == "false"
+          assert "basic" in client["defaultClientScopes"]
+          assert "compilecare-api-audience" in client["defaultClientScopes"]
+          assert "profile" in client["defaultClientScopes"]
+          assert "email" in client["defaultClientScopes"]
+          profile = next(item for item in realm["clientScopes"] if item["name"] == "profile")
+          email = next(item for item in realm["clientScopes"] if item["name"] == "email")
+          assert any(mapper["config"].get("claim.name") == "given_name" for mapper in profile["protocolMappers"])
+          assert any(mapper["config"].get("claim.name") == "email" for mapper in email["protocolMappers"])
+          custom_scope_names = {scope["name"] for scope in realm["clientScopes"]}
+          assert all(name in custom_scope_names or name == "basic" for name in client["defaultClientScopes"])
+          PY
+      - name: Smoke-test Keycloak realm import in Docker
+        run: |
+          docker run -d --name heapcare-keycloak-ci \
+            -p 127.0.0.1:8082:8082 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD=LocalOnly-CI-Password-123! \
+            -e KC_HTTP_ENABLED=true \
+            -e KC_HOSTNAME=http://keycloak.localhost:8082 \
+            -e KC_HOSTNAME_STRICT=true \
+            -e KC_HOSTNAME_STRICT_HTTPS=false \
+            -e KC_HEALTH_ENABLED=true \
+            -v "$GITHUB_WORKSPACE/local/keycloak/compilecare-realm.json:/opt/keycloak/data/import/compilecare-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.2.5 start-dev --http-port=8082 --import-realm
+          ready=false
+          for attempt in $(seq 1 90); do
+            if curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+              http://keycloak.localhost:8082/realms/compilecare/.well-known/openid-configuration \
+              -o "$RUNNER_TEMP/heapcare-oidc.json"; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "true" ]; then
+            docker logs heapcare-keycloak-ci
+            exit 1
+          fi
+          python - <<'PY'
+          import json
+          with open(__import__("os").path.join(__import__("os").environ["RUNNER_TEMP"], "heapcare-oidc.json"), encoding="utf-8") as file:
+              discovery = json.load(file)
+          assert discovery["issuer"] == "http://keycloak.localhost:8082/realms/compilecare", discovery["issuer"]
+          assert discovery["authorization_endpoint"].endswith("/protocol/openid-connect/auth")
+          assert discovery["jwks_uri"].endswith("/protocol/openid-connect/certs")
+          print("Keycloak realm import and OIDC discovery verified.")
+          PY
+          echo "127.0.0.1 keycloak.localhost" | sudo tee -a /etc/hosts > /dev/null
+          KEYCLOAK_ADMIN_PASSWORD=LocalOnly-CI-Password-123! python3 local/scripts/configure-keycloak.py local/.env.example --base-url http://keycloak.localhost:8082
+
+          admin_token="$(curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -d grant_type=password -d client_id=admin-cli \
+            -d username=admin -d password=LocalOnly-CI-Password-123! \
+            http://keycloak.localhost:8082/realms/master/protocol/openid-connect/token | jq -r .access_token)"
+          export KEYCLOAK_ADMIN_TOKEN="$admin_token"
+          # Simulate an already-initialized Keycloak volume with stale redirect URIs.
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients?clientId=compilecare-web" \
+            -o "$RUNNER_TEMP/heapcare-web-client-before-reconcile.json"
+          client_id="$(jq -r '.[0].id' "$RUNNER_TEMP/heapcare-web-client-before-reconcile.json")"
+          jq '.[0] | .redirectUris = (.redirectUris | map(select(. != "http://localhost:8080/auth/silent-callback")))' \
+            "$RUNNER_TEMP/heapcare-web-client-before-reconcile.json" > "$RUNNER_TEMP/heapcare-web-client-stale.json"
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -X PUT -H "Authorization: Bearer $admin_token" -H "Content-Type: application/json" \
+            --data-binary @"$RUNNER_TEMP/heapcare-web-client-stale.json" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients/$client_id"
+
+          KEYCLOAK_ADMIN_PASSWORD=LocalOnly-CI-Password-123! python3 local/scripts/configure-keycloak.py local/.env.example --base-url http://keycloak.localhost:8082
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients?clientId=compilecare-web" \
+            -o "$RUNNER_TEMP/heapcare-web-client-after-reconcile.json"
+          python - <<'PY'
+          import json, os
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "heapcare-web-client-after-reconcile.json"), encoding="utf-8") as file:
+              clients = json.load(file)
+          assert len(clients) == 1, clients
+          redirect_uris = set(clients[0].get("redirectUris", []))
+          assert "http://localhost:8080/auth/callback" in redirect_uris, redirect_uris
+          assert "http://localhost:8080/auth/silent-callback" in redirect_uris, redirect_uris
+          print("Existing Keycloak client redirect URIs reconciled without resetting the realm.")
+          PY
+
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            http://keycloak.localhost:8082/admin/realms/compilecare/client-scopes \
+            -o "$RUNNER_TEMP/heapcare-client-scopes.json"
+          curl --silent --show-error --fail --resolve keycloak.localhost:8082:127.0.0.1 \
+            -H "Authorization: Bearer $admin_token" \
+            "http://keycloak.localhost:8082/admin/realms/compilecare/clients?clientId=compilecare-web" \
+            -o "$RUNNER_TEMP/heapcare-web-client.json"
+          python - <<'PY'
+          import json, os
+          root = os.environ["RUNNER_TEMP"]
+          with open(os.path.join(root, "heapcare-client-scopes.json"), encoding="utf-8") as f:
+              scopes = {item["name"]: item for item in json.load(f)}
+          assert "profile" in scopes and "email" in scopes and "compilecare-api-audience" in scopes
+          profile_claims = {m.get("config", {}).get("claim.name") for m in scopes["profile"].get("protocolMappers", [])}
+          email_claims = {m.get("config", {}).get("claim.name") for m in scopes["email"].get("protocolMappers", [])}
+          assert "given_name" in profile_claims and "family_name" in profile_claims
+          assert "email" in email_claims
+          with open(os.path.join(root, "heapcare-web-client.json"), encoding="utf-8") as f:
+              clients = json.load(f)
+          assert len(clients) == 1, clients
+          client_id = clients[0]["id"]
+          import subprocess
+          defaults = subprocess.check_output([
+              "curl", "--silent", "--show-error", "--fail",
+              "--resolve", "keycloak.localhost:8082:127.0.0.1",
+              "-H", "Authorization: Bearer " + os.environ["KEYCLOAK_ADMIN_TOKEN"],
+              f"http://keycloak.localhost:8082/admin/realms/compilecare/clients/{client_id}/default-client-scopes"
+          ], text=True)
+          default_names = {item["name"] for item in json.loads(defaults)}
+          assert {"basic", "profile", "email", "compilecare-api-audience"}.issubset(default_names), default_names
+          print("Keycloak profile/email claims and default API audience scope verified.")
+          PY
+          docker rm -f heapcare-keycloak-ci
+      - name: Validate OpenTelemetry Collector configuration
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/local/observability/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro" \
+            otel/opentelemetry-collector:0.165.0 \
+            validate --config=/etc/otel-collector-config.yaml
+      - name: Validate Docker Compose configuration
+        run: |
+          mkdir -p local/.secrets "$RUNNER_TEMP/HeapCare.Web"
+          printf 'Username=ci;Password=placeholder;ValidAuthenticationTypes=Basic' > local/.secrets/nuget-source-credentials
+          HEAPCARE_API_PATH="$GITHUB_WORKSPACE" HEAPCARE_WEB_PATH="$RUNNER_TEMP/HeapCare.Web" docker compose --env-file local/.env.example -f local/docker-compose.yml config --quiet
+          HEAPCARE_API_PATH="$GITHUB_WORKSPACE" HEAPCARE_WEB_PATH="$RUNNER_TEMP/HeapCare.Web" docker compose --env-file local/.env.example -f local/docker-compose.yml -f local/docker-compose.observability.yml config --quiet
+          rm -rf local/.secrets
+      - name: Run Docker observability pipeline smoke test
+        run: |
+          set -euo pipefail
+          mkdir -p local/.secrets "$RUNNER_TEMP/HeapCare.Web"
+          printf 'Username=ci;Password=placeholder;ValidAuthenticationTypes=Basic' > local/.secrets/nuget-source-credentials
+          export HEAPCARE_API_PATH="$GITHUB_WORKSPACE"
+          export HEAPCARE_WEB_PATH="$RUNNER_TEMP/HeapCare.Web"
+          compose=(--project-name heapcare-observability-ci --env-file local/.env.example -f local/docker-compose.yml -f local/docker-compose.observability.yml)
+          cleanup() {
+            docker compose "${compose[@]}" down --volumes --remove-orphans || true
+            rm -rf local/.secrets
+          }
+          trap cleanup EXIT
+
+          # Start only the observability services; the API image is not needed for this backend pipeline smoke.
+          docker compose "${compose[@]}" up -d otel-collector jaeger prometheus elasticsearch kibana
+
+          python - <<'PY'
+          import json
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          def request(url, method="GET", payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              headers = {"Accept": "application/json"}
+              if data is not None:
+                  headers["Content-Type"] = "application/json"
+              req = urllib.request.Request(url, data=data, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=5) as response:
+                  body = response.read()
+                  return json.loads(body) if body and "json" in response.headers.get("Content-Type", "") else body
+
+          def wait_for(url, label, attempts=90):
+              last = None
+              for _ in range(attempts):
+                  try:
+                      request(url)
+                      print(f"{label} is ready")
+                      return
+                  except Exception as error:
+                      last = error
+                      time.sleep(2)
+              raise RuntimeError(f"{label} did not become ready: {last}")
+
+          wait_for("http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=1s", "Elasticsearch")
+          wait_for("http://localhost:5601/api/status", "Kibana")
+          import subprocess, sys
+          subprocess.run(
+              [sys.executable, "local/scripts/provision-kibana-data-view.py", "--base-url", "http://localhost:5601"],
+              check=True,
+          )
+          data_views = request("http://localhost:5601/api/data_views")
+          assert any(
+              view.get("title") == "heapcare-logs-*"
+              for view in data_views.get("data_view", [])
+          ), "HeapCare Logs Kibana data view was not provisioned"
+          wait_for("http://localhost:9090/-/ready", "Prometheus")
+          wait_for("http://localhost:16686/", "Jaeger")
+          wait_for("http://localhost:8889/metrics", "OpenTelemetry Collector Prometheus exporter")
+
+          now = time.time_ns()
+          start = str(now - 1_000_000_000)
+          end = str(now)
+          trace_id = "0102030405060708090a0b0c0d0e0f10"
+          span_id = "0102030405060708"
+
+          metrics_payload = {
+              "resourceMetrics": [{
+                  "resource": {"attributes": [
+                      {"key": "service.name", "value": {"stringValue": "HeapCare.Api.CI"}}
+                  ]},
+                  "scopeMetrics": [{
+                      "scope": {"name": "heapcare-ci-smoke"},
+                      "metrics": [{
+                          "name": "heapcare_ci_smoke_total",
+                          "sum": {
+                              "dataPoints": [{
+                                  "attributes": [{"key": "scenario", "value": {"stringValue": "docker-overlay"}}],
+                                  "startTimeUnixNano": start,
+                                  "timeUnixNano": end,
+                                  "asInt": "1"
+                              }],
+                              "aggregationTemporality": 2,
+                              "isMonotonic": True
+                          }
+                      }]
+                  }]
+              }]
+          }
+          request("http://localhost:4318/v1/metrics", "POST", metrics_payload)
+
+          traces_payload = {
+              "resourceSpans": [{
+                  "resource": {"attributes": [
+                      {"key": "service.name", "value": {"stringValue": "HeapCare.Api.CI"}}
+                  ]},
+                  "scopeSpans": [{
+                      "scope": {"name": "heapcare-ci-smoke"},
+                      "spans": [{
+                          "traceId": trace_id,
+                          "spanId": span_id,
+                          "name": "heapcare-observability-ci-smoke",
+                          "kind": 1,
+                          "startTimeUnixNano": start,
+                          "endTimeUnixNano": end,
+                          "status": {"code": 1}
+                      }]
+                  }]
+              }]
+          }
+          request("http://localhost:4318/v1/traces", "POST", traces_payload)
+
+          log_payload = {
+              "@timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "service": "HeapCare.Api.CI",
+              "message": "Synthetic HeapCare observability pipeline smoke",
+              "correlation_id": "ci-observability-smoke"
+          }
+          request("http://localhost:9200/heapcare-logs-ci-smoke/_doc", "POST", log_payload)
+
+          # Wait for the collector scrape and verify the sample metric is queryable.
+          metric_query = urllib.parse.quote("heapcare_ci_smoke_total")
+          metric_result = None
+          for _ in range(30):
+              try:
+                  result = request(f"http://localhost:9090/api/v1/query?query={metric_query}")
+                  if result.get("data", {}).get("result"):
+                      metric_result = result
+                      break
+              except Exception:
+                  pass
+              time.sleep(2)
+          assert metric_result is not None, "Synthetic OTLP metric was not queryable in Prometheus"
+
+          # Verify that the synthetic trace reached Jaeger.
+          trace_result = None
+          for _ in range(30):
+              try:
+                  result = request(f"http://localhost:16686/api/v3/traces/{trace_id}")
+                  trace_payload = result.get("result", {})
+                  if trace_payload.get("resourceSpans"):
+                      trace_result = trace_payload
+                      break
+              except Exception:
+                  pass
+              time.sleep(2)
+          assert trace_result is not None, "Synthetic OTLP trace was not queryable in Jaeger's v3 trace API"
+
+          # Verify Elasticsearch accepted and can return a synthetic log record.
+          log_result = request("http://localhost:9200/heapcare-logs-ci-smoke/_search?q=correlation_id:ci-observability-smoke")
+          assert log_result.get("hits", {}).get("total", {}).get("value", 0) > 0, "Synthetic log record was not queryable in Elasticsearch"
+
+          print("Verified OTLP metrics -> Prometheus, OTLP traces -> Jaeger, and synthetic logs -> Elasticsearch; Kibana and all backends are ready.")
+          PY
+
+  full-stack-verify:
+    name: Full nine-service Docker stack and API telemetry verification
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/clinician-real-oidc-fail-closed' || github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' || github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' || github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-prescription-chart-history-20261202') || github.ref == 'refs/heads/test/patient-prescription-chart-history-20261202' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-prescription-chart-history-20261202') || github.ref == 'refs/heads/test/patient-prescription-chart-history-20261202' || github.ref == 'refs/heads/test/patient-prescription-chart-history-20261202'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -393,7 +1533,7 @@ jobs:
           repository: HeapCare/HeapCare.Api
           # E-prescription acceptance pins API #192's merge; IPD acceptance uses the current IPD implementation branch.
           # Other Local PRs/main runs use API main; manual dispatch may pin any exact ref.
-          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '46fdd6237f55338efbce8fa89a2c898afdb0100d') || (github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' && '46fdd6237f55338efbce8fa89a2c898afdb0100d') || 'main' }}
+          ref: ${{ github.event.inputs.api_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-prescription-chart-history-20261202' && 'cf25103940901c2a942e7ac658dbff5f5ce9e53f') || (github.ref == 'refs/heads/test/patient-prescription-chart-history-20261202' && 'cf25103940901c2a942e7ac658dbff5f5ce9e53f') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '50ceb9ea2e3163c290ee69fcbee92c4928534f89') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '798c72b141186c94e06a33d8ff5b6fa499a2e6b4') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' && '4d7d95683cfac4c900e02ffefa88f5d34347951b') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '46fdd6237f55338efbce8fa89a2c898afdb0100d') || (github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' && '46fdd6237f55338efbce8fa89a2c898afdb0100d') || 'main' }}
           path: HeapCare.Api
 
       - uses: actions/checkout@v4
@@ -401,7 +1541,7 @@ jobs:
           repository: HeapCare/HeapCare.Web
           # E-prescription acceptance pins Web #157; IPD acceptance pins Web #159 after explicit patient-identity confirmation and coordinator queue-wait fixes.
           # Other Local PRs/main runs use Web main; manual dispatch can pin an exact ref.
-          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202' && '7df54c131174b96acc77266811ed87ff9f3c6470') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' && '7df54c131174b96acc77266811ed87ff9f3c6470') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '75a9294d01d489c79aed0afbcaf9a018b57d2227') || (github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' && '75a9294d01d489c79aed0afbcaf9a018b57d2227') || 'main' }}
+          ref: ${{ github.event.inputs.web_ref || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-prescription-chart-history-20261202' && 'ecad57682bfc23f9463984ad1b1bf43fa9904575') || (github.ref == 'refs/heads/test/patient-prescription-chart-history-20261202' && 'ecad57682bfc23f9463984ad1b1bf43fa9904575') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.ref == 'refs/heads/test/eprescription-real-oidc-acceptance-20261201' && '0e4266f862b944de9facc4e1636d57a72ff11ecf') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || (github.ref == 'refs/heads/test/ipd-admission-request-mainline-20261201' && '7cda016f31024d3f6d79a02819e8f10db3cbc613') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/clinician-governance-real-oidc-mainline-rebased-20261202' && '7df54c131174b96acc77266811ed87ff9f3c6470') || (github.ref == 'refs/heads/test/clinician-governance-real-oidc-mainline-rebased-20261202' && '7df54c131174b96acc77266811ed87ff9f3c6470') || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/combined-ipd-clinician-real-oidc-20261202' && '75a9294d01d489c79aed0afbcaf9a018b57d2227') || (github.ref == 'refs/heads/test/combined-ipd-clinician-real-oidc-20261202' && '75a9294d01d489c79aed0afbcaf9a018b57d2227') || 'main' }}
           path: HeapCare.Web
 
       - uses: actions/checkout@v4
@@ -449,6 +1589,26 @@ jobs:
           grep -Fq 'url.pathname.includes("/medications/catalogue")' "$browser_test"
           grep -Fq 'prescription-catalogue-search' "$browser_test"
           echo "The selected Web checkout exercises the actual hospital catalogue search route."
+
+      - name: Verify Patient Chart prescription-history API and browser contracts
+        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-prescription-chart-history-20261202') || github.ref == 'refs/heads/test/patient-prescription-chart-history-20261202'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          endpoint="HeapCare.Api/src/HeapCare.Api/Endpoints/OpdPrescriptionEndpoints.cs"
+          service="HeapCare.Api/src/HeapCare.Infrastructure/Clinical/OpdPrescriptionService.cs"
+          browser="HeapCare.Web/e2e-real/real-keycloak-pkce.spec.ts"
+          grep -Fq 'ListPatientPrescriptionHistory' "$endpoint"
+          grep -Fq 'AuthorizationPolicies.PatientIdentityRead' "$endpoint"
+          grep -Fq 'AuthorizationPolicies.PrescriptionRead' "$endpoint"
+          grep -Fq 'GetAuthorizedScopes(' "$service"
+          grep -Fq 'PatientPermissions.IdentityRead' "$service"
+          grep -Fq 'PrescriptionPermissions.Read' "$service"
+          grep -Fq 'encounter.DepartmentId == prescription.DepartmentId' "$service"
+          grep -Fq 'patient-prescription-history' "$browser"
+          grep -Fq 'Cancelled prescription' "$browser"
+          grep -Fq 'chartHistoryResponse' "$browser"
+          echo "The selected API/Web commits contain the minimized, same-assignment Patient Chart endpoint and real-Keycloak browser assertions."
 
       - name: Verify the invitation API migration is present
         shell: bash
@@ -876,6 +2036,66 @@ jobs:
           All identities and domain records were synthetic and used only in the ephemeral CI environment. A pending request is not an admission, bed reservation or bed placement. Approval creates an episode but does not allocate a bed. This does not constitute clinical/policy approval, clinical/pharmacy sign-off, regulatory certification or production readiness.
           EOF
 
+      - name: Generate run-specific PASSED Patient Chart prescription-history QA note
+        if: success() && ((github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-prescription-chart-history-20261202') || github.ref == 'refs/heads/test/patient-prescription-chart-history-20261202')
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/patient-chart-prescription-history-real-oidc-acceptance-2026-12-02.md <<EOF
+          # Patient Chart — historical prescription read acceptance
+
+          **Status:** PASSED
+          **Date:** 2 December 2026
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          ## Passed acceptance
+
+          - Nine-service Docker Compose stack and API telemetry smoke.
+          - Real Keycloak Authorization Code + PKCE sign-in for a synthetic verified clinician.
+          - Explicit patient identity confirmation precedes the chart history request.
+          - Only signed/cancelled prescription snapshots appear; an unsigned draft is not returned.
+          - Department scope is preserved for the selected encounter and history endpoint.
+          - Chromium browser reports, screenshots and trace evidence, plus Firefox/WebKit authenticated accessibility smoke, are included in the run artifact.
+          - PostgreSQL logical backup/restore and isolated-stack cleanup completed.
+
+          ## Safety boundary
+
+          Synthetic identities, patients, encounters and medication catalogue records only. This validates a read-only technical projection. It is not prescribing approval, clinical appropriateness review, pharmacy acknowledgement/dispensing, nursing MAR, hospital UAT, regulatory certification or production readiness.
+          EOF
+
+      - name: Generate run-specific FAILED Patient Chart prescription-history QA note
+        if: failure() && ((github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-prescription-chart-history-20261202') || github.ref == 'refs/heads/test/patient-prescription-chart-history-20261202')
+        working-directory: HeapCare.Local
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          local_sha="$(git rev-parse HEAD)"
+          api_sha="$(git -C ../HeapCare.Api rev-parse HEAD)"
+          web_sha="$(git -C ../HeapCare.Web rev-parse HEAD)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat > qa/patient-chart-prescription-history-real-oidc-acceptance-2026-12-02.md <<EOF
+          # Patient Chart — historical prescription read acceptance
+
+          **Status:** FAILED / INCOMPLETE — NOT RELEASE ACCEPTANCE
+          **Date:** 2 December 2026
+          **Local workflow:** [#${GITHUB_RUN_ID}](${run_url})
+          **Local commit:** ${local_sha}
+          **API commit checked out:** ${api_sha}
+          **Web commit checked out:** ${web_sha}
+
+          The exact-ref real-Keycloak acceptance did not complete successfully. Review workflow logs, HTML reports, screenshots and trace diagnostics. Do not treat this artifact as passing release evidence.
+
+          Synthetic identities and records only. No clinical-policy approval or production readiness is implied.
+          EOF
+
       - name: Generate run-specific FAILED IPD admission QA note
         if: failure()
         working-directory: HeapCare.Local
@@ -913,6 +2133,7 @@ jobs:
             HeapCare.Web/test-results-real-oidc/
             HeapCare.Local/qa/opd-eprescription-real-oidc-acceptance-2026-12-01.md
             HeapCare.Local/qa/ipd-admission-request-real-oidc-acceptance-2026-12-01.md
+            HeapCare.Local/qa/patient-chart-prescription-history-real-oidc-acceptance-2026-12-02.md
           if-no-files-found: warn
           retention-days: 14
 
