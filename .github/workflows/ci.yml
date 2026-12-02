@@ -824,7 +824,8 @@ jobs:
           - ClinicalUser sees the clinical consultation guide; the real-Keycloak E2E accepts the explicit worklist states (Select department/date, Loading work, Work available, No work available, Load failed) and verifies patient identity remains hidden until encounter opening and explicit confirmation.
           - The seeded queue auto-load assertion verifies the authorized department/date worklist appears without clicking Refresh; explicit Refresh remains available as a recovery path.
           - The API checkout includes the merged Observability 1.0.3 packages. API CI verifies W3C traceId and correlationId separation in ProblemDetails and request middleware; this Local run records the exact API SHA used by the nine-service stack.
-          - Do not treat API trace/log property tests or Jaeger span discovery alone as proof of full Elasticsearch log-to-span correlation across background workers; that remains a separate M36 acceptance gate.
+          - The local verifier sends a synthetic W3C traceparent and X-Correlation-ID to the Development-only trace/log probe, then requires the matching TraceId and SpanId in Elasticsearch to identify the same HeapCare.Api server span in Jaeger; a separate /health/ready trace must contain an Npgsql/PostgreSQL child span.
+          - Background-worker/message traceparent propagation, off-host retention and production alerting/SLO acceptance remain separate M36 gates. No PHI or patient identifiers are used in the trace/log probe.
           - FacilityViewer does not see the outpatient or clinical guide because those workspaces are not assigned.
           - Chromium real-Keycloak Authorization Code + PKCE browser suite passed, including all six persisted-role workspace baselines.
           - Firefox and WebKit authenticated accessibility baseline passed.
