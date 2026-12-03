@@ -2956,6 +2956,146 @@ def run() -> None:
     ):
         raise AssertionError("The verified clinical amendment was not persisted with correct author attribution.")
 
+    # Verify the read-only Patient Chart historical-note endpoint using the
+    # same persisted real-Keycloak ClinicalUser identity. This route returns
+    # clinical note content only after identity confirmation in the Web layer;
+    # the service enforces both permissions and their same-assignment scope.
+    historical_note_path = (
+        f"/api/v1/hospitals/{hospital_a}/opd/patients/"
+        f"{clinical_patient_id}/clinical-history/{clinical_encounter_id}"
+    )
+    historical_note_response = require_status(
+        "ClinicalUser reads the prior signed/closed note through the Patient Chart endpoint",
+        api.call("GET", historical_note_path, tokens["clinical-user"], tenant_a),
+        200,
+    )
+    if (
+        historical_note_response.get("id") != clinical_encounter_id
+        or historical_note_response.get("hospitalId") != hospital_a
+        or historical_note_response.get("departmentId") != department_a
+        or historical_note_response.get("status") != "Closed"
+        or historical_note_response.get("chiefComplaint") != synthetic_note["chiefComplaint"]
+        or historical_note_response.get("assessment") != synthetic_note["assessment"]
+        or not any(
+            item.get("reason") == "Synthetic CI amendment"
+            and item.get("content") == "Synthetic amendment fixture only; not a clinical instruction."
+            for item in historical_note_response.get("amendments", [])
+        )
+    ):
+        raise AssertionError("The historical Patient Chart note did not return the expected signed/closed synthetic content.")
+    forbidden_history_fields = {
+        "patientId",
+        "queueEntryId",
+        "createdByIssuer",
+        "createdBySubject",
+        "signedByIssuer",
+        "signedBySubject",
+    }
+    present_history_fields = forbidden_history_fields.intersection(historical_note_response)
+    if present_history_fields:
+        raise AssertionError(
+            f"The historical Patient Chart response exposed forbidden identity keys: {sorted(present_history_fields)!r}"
+        )
+    if any(
+        {"authorIssuer", "authorSubject"}.intersection(amendment)
+        for amendment in historical_note_response.get("amendments", [])
+    ):
+        raise AssertionError("The historical Patient Chart amendment exposed author identity keys.")
+
+    # The historical reader accepts only terminal encounters. The same patient
+    # must have a second, active encounter so the browser can open the prior
+    # encounter from the timeline instead of mistaking it for the current note.
+    require_status(
+        "PatientRegistrar completes the first synthetic clinical queue entry before a second same-patient visit",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{clinical_queue_entry_id}/complete",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+    clinical_history_walk_in = require_status(
+        "PatientRegistrar creates a second synthetic same-patient OPD walk-in",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/walk-ins",
+            tokens["patient-registrar"],
+            tenant_a,
+            {
+                "departmentId": department_a,
+                "patientId": clinical_patient_id,
+                "timeZoneId": "Asia/Kolkata",
+            },
+        ),
+        201,
+    )
+    clinical_history_queue_entry_id = clinical_history_walk_in.get("id")
+    if not clinical_history_queue_entry_id:
+        raise AssertionError("The second same-patient synthetic walk-in returned no queue-entry ID.")
+    require_status(
+        "PatientRegistrar calls the second same-patient clinical queue entry",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{clinical_history_queue_entry_id}/call",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+    clinical_history_queue = require_status(
+        "PatientRegistrar starts the second same-patient clinical queue entry",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/queue/{clinical_history_queue_entry_id}/start",
+            tokens["patient-registrar"],
+            tenant_a,
+            {"reason": None},
+        ),
+        200,
+    )
+    clinical_history_queue_token_number = clinical_history_queue.get("tokenNumber")
+    clinical_history_queue_date_local = clinical_history_queue.get("queueDateLocal")
+    if (
+        clinical_history_queue.get("status") != "InProgress"
+        or not clinical_history_queue_token_number
+        or not clinical_history_queue_date_local
+    ):
+        raise AssertionError("The second same-patient clinical queue entry is missing its active token or service date.")
+    clinical_history_encounter = require_status(
+        "ClinicalUser creates the current encounter for the second same-patient visit",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/opd/queue/{clinical_history_queue_entry_id}/encounter",
+            tokens["clinical-user"],
+            tenant_a,
+        ),
+        201,
+    )
+    clinical_history_encounter_id = clinical_history_encounter.get("id")
+    if (
+        not clinical_history_encounter_id
+        or clinical_history_encounter.get("status") != "InProgress"
+        or clinical_history_encounter.get("patientId") != clinical_patient_id
+        or clinical_history_encounter.get("createdBySubject") != subjects["clinical-user"]
+    ):
+        raise AssertionError("The second same-patient visit did not create the expected current OPD encounter.")
+    in_progress_history_note_status, _, _ = api.call(
+        "GET",
+        (
+            f"/api/v1/hospitals/{hospital_a}/opd/patients/"
+            f"{clinical_patient_id}/clinical-history/{clinical_history_encounter_id}"
+        ),
+        tokens["clinical-user"],
+        tenant_a,
+    )
+    if in_progress_history_note_status != 404:
+        raise AssertionError(
+            f"The historical note endpoint must hide an InProgress encounter; received HTTP {in_progress_history_note_status}."
+        )
+
     # Exercise signed-OPD -> admission request -> independent hospital approval
     # through real Keycloak identities and the isolated PostgreSQL database.
     ipd_path = f"/api/v1/hospitals/{hospital_a}/ipd"
@@ -5001,10 +5141,14 @@ SELECT json_build_object(
                 "clinicianGovernanceRoleCode": clinician_governance_role_code,
                 "clinicianGovernanceValidFrom": today.isoformat(),
                 "clinicianGovernanceValidUntil": clinician_until,
-                "clinicalQueueEntryId": clinical_queue_entry_id,
-                "clinicalQueueTokenNumber": started_clinical_queue.get("tokenNumber"),
-                "clinicalQueueDateLocal": started_clinical_queue.get("queueDateLocal"),
+                # The first encounter is closed before this manifest is written;
+                # expose the second, active queue item as the browser's current work.
+                "clinicalQueueEntryId": clinical_history_queue_entry_id,
+                "clinicalQueueTokenNumber": clinical_history_queue_token_number,
+                "clinicalQueueDateLocal": clinical_history_queue_date_local,
                 "clinicalPatientFamilyName": clinical_patient_family_name,
+                "clinicalPatientId": clinical_patient_id,
+                "clinicalHistoryEncounterId": clinical_encounter_id,
                 "prescriptionQueueEntryId": prescription_queue_id,
                 "prescriptionQueueTokenNumber": prescription_walk_in.get("tokenNumber"),
                 "prescriptionQueueDateLocal": prescription_walk_in.get("queueDateLocal"),
@@ -5065,6 +5209,8 @@ SELECT json_build_object(
         "clinicalQueueTokenNumber",
         "clinicalQueueDateLocal",
         "clinicalPatientFamilyName",
+        "clinicalPatientId",
+        "clinicalHistoryEncounterId",
         "prescriptionQueueEntryId",
         "prescriptionQueueTokenNumber",
         "prescriptionQueueDateLocal",
