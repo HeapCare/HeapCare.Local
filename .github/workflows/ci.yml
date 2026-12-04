@@ -484,7 +484,7 @@ jobs:
           grep -Fq 'canViewOverview = canReadAppointments || canReadQueue || canReadDailyCollection ||' "$app"
           grep -Fq 'canReadInpatientRequests;' "$app"
           grep -Fq 'canOpenAdmissions={canReadInpatientRequests}' "$app"
-          grep -Fq 'canOpenAdmissions: capabilities.canOpenAdmissions' "$actions"
+          grep -Fq 'admissions: capabilities.canOpenAdmissions' "$actions"
           grep -Fq 'title: "IPD admission requests"' "$actions"
           grep -Fq 'href: "#admissions"' "$actions"
 
