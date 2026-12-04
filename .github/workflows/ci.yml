@@ -474,7 +474,11 @@ jobs:
           grep -Fq '"/api/v1/me/staff-context"' "$browser_test"
           grep -Fq 'hidden: ["Patient registration", "Reception", "Appointments", "Queue", "Billing"]' "$browser_test"
           grep -Fq 'await ensureTaskNavigationLinkVisible(page, "Appointments");' "$browser_test"
-          echo "The appointment self-context endpoint is permission-scoped and real-Keycloak browser acceptance verifies department-scoped navigation and providerStaffId filtering."
+          grep -Fq 'queueRequests.length = 0;' "$browser_test"
+          grep -Fq 'queueResponses.length = 0;' "$browser_test"
+          grep -Fq 'await expect(clinicalDepartment).toHaveValue(manifest.departmentAId!);' "$browser_test"
+          grep -Fq 'if (await clinicalQueueDate.inputValue() !== manifest.queueDateLocal!)' "$browser_test"
+          echo "The appointment self-context endpoint is permission-scoped and real-Keycloak browser acceptance verifies scoped navigation, provider filtering and safe clinical queue auto-load."
 
       - name: Verify the Web browser acceptance searches the hospital catalogue API
         shell: bash
