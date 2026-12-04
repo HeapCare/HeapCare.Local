@@ -4589,6 +4589,117 @@ SELECT json_build_object(
     if not appointment_patient_id:
         raise AssertionError("Synthetic appointment patient registration returned no patient ID.")
 
+    # Seed a second, explicitly assigned appointment for the verified doctor.
+    # This is separate from the PatientRegistrar scheduling fixture so the
+    # Clinical workspace can prove a positive My booked appointments result
+    # under the doctor's own real OIDC identity.
+    clinical_preview_family_name = f"ClinicalPreview-{suffix}"
+    clinical_preview_patient_payload = {
+        "givenName": "Browser",
+        "middleName": "Clinical Preview",
+        "familyName": clinical_preview_family_name,
+        "dateOfBirth": "1993-07-21",
+    }
+    clinical_preview_duplicate_review = require_status(
+        "PatientRegistrar can complete duplicate review for the clinical appointment preview patient",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients/duplicate-candidates",
+            tokens["patient-registrar"],
+            tenant_a,
+            clinical_preview_patient_payload,
+        ),
+        200,
+    )
+    if (
+        clinical_preview_duplicate_review.get("evaluated") is not True
+        or clinical_preview_duplicate_review.get("candidates")
+    ):
+        raise AssertionError("The synthetic clinical preview patient must have a completed no-match duplicate review.")
+    clinical_preview_patient = require_status(
+        "PatientRegistrar can register a dedicated synthetic clinical preview patient",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients",
+            tokens["patient-registrar"],
+            tenant_a,
+            clinical_preview_patient_payload,
+        ),
+        201,
+    )
+    clinical_preview_patient_id = clinical_preview_patient.get("id")
+    if not clinical_preview_patient_id:
+        raise AssertionError("Clinical preview patient registration returned no ID.")
+
+    clinical_preview_session_payload = {
+        "departmentId": department_a,
+        "providerStaffId": clinical_staff_profile_id,
+        "localDate": appointment_date,
+        "startLocalTime": appointment_start.time().isoformat(timespec="seconds"),
+        "endLocalTime": appointment_end.time().isoformat(timespec="seconds"),
+        "slotDurationMinutes": 5,
+        "timeZoneId": "Asia/Kolkata",
+    }
+    clinical_preview_session = require_status(
+        "HospitalAdmin can publish a provider-scoped slot for the verified clinician's appointment preview",
+        api.call(
+            "POST",
+            availability_path,
+            tokens["shared"],
+            tenant_a,
+            clinical_preview_session_payload,
+        ),
+        201,
+    )
+    clinical_preview_session_id = clinical_preview_session.get("id")
+    if not clinical_preview_session_id:
+        raise AssertionError("Clinical preview availability session returned no ID.")
+    clinical_preview_slots = require_status(
+        "PatientRegistrar can retrieve the verified clinician's appointment preview slot",
+        api.call(
+            "GET",
+            f"{availability_path}/{clinical_preview_session_id}/slots",
+            tokens["patient-registrar"],
+            tenant_a,
+        ),
+        200,
+    )
+    available_clinical_preview_slots = [
+        slot for slot in clinical_preview_slots if slot.get("isAvailable") is True
+    ]
+    if len(available_clinical_preview_slots) != 1:
+        raise AssertionError(
+            f"Expected one verified clinician preview slot; received {clinical_preview_slots!r}"
+        )
+    clinical_preview_slot_start = available_clinical_preview_slots[0].get("startsAtUtc")
+    if not clinical_preview_slot_start:
+        raise AssertionError("Clinical preview slot did not return its UTC start instant.")
+
+    clinical_preview_appointment = require_status(
+        "PatientRegistrar can book an appointment assigned to the verified clinician",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/appointments",
+            tokens["patient-registrar"],
+            tenant_a,
+            {
+                "availabilitySessionId": clinical_preview_session_id,
+                "patientId": clinical_preview_patient_id,
+                "slotStartsAtUtc": clinical_preview_slot_start,
+                "reason": "Synthetic real-OIDC assigned appointment worklist acceptance",
+            },
+        ),
+        201,
+    )
+    if (
+        clinical_preview_appointment.get("patientId") != clinical_preview_patient_id
+        or clinical_preview_appointment.get("providerStaffId") != clinical_staff_profile_id
+        or clinical_preview_appointment.get("status") != "Booked"
+    ):
+        raise AssertionError(
+            "Synthetic clinical preview appointment was not assigned to the verified clinician as Booked."
+        )
+
     # Cancellation lifecycle acceptance uses a separate appointment on the
     # already-published browser slot. It is cancelled before the browser books
     # that slot, so the real UI journey can still consume the same availability.
@@ -5210,6 +5321,8 @@ SELECT json_build_object(
                 "ipdUiQueueDateLocal": ipd_ui_queue_date_local,
                 "ipdUiPatientFamilyName": ipd_ui_patient_family_name,
                 "clinicalStaffProfileId": clinical_staff_profile_id,
+                "clinicalAppointmentPatientId": clinical_preview_patient_id,
+                "clinicalAppointmentPatientFamilyName": clinical_preview_family_name,
                 "clinicianGovernanceStaffId": clinician_staff_id,
                 "clinicianGovernanceStaffCode": clinician_staff["staffCode"],
                 "clinicianGovernanceTargetIdentityId": clinician_governance_target_identity_id,
@@ -5288,6 +5401,8 @@ SELECT json_build_object(
         "clinicalPatientFamilyName",
         "clinicalPatientId",
         "clinicalHistoryEncounterId",
+        "clinicalAppointmentPatientId",
+        "clinicalAppointmentPatientFamilyName",
         "prescriptionQueueEntryId",
         "prescriptionQueueTokenNumber",
         "prescriptionQueueDateLocal",
