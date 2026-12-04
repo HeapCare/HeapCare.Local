@@ -460,6 +460,20 @@ jobs:
           test "$(grep -Fc 'new OrganizationScope(OrganizationScopeTypes.Department, hospitalId, departmentId)' HeapCare.Api/tests/HeapCare.IntegrationTests/OpdPrescriptionApiTests.cs)" -eq 2
           echo "The selected API checkout exposes active scoped role assignments and verifies both department-scoped prescription flows plus parent-Hospital catalogue reads."
 
+      - name: Verify self staff context uses appointment-read-specific scopes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          service="HeapCare.Api/src/HeapCare.Infrastructure/Clinical/ClinicianIdentityService.cs"
+          api_test="HeapCare.Api/tests/HeapCare.IntegrationTests/CurrentStaffContextApiTests.cs"
+          browser_test="HeapCare.Web/e2e-real/real-keycloak-pkce.spec.ts"
+          grep -Fq 'GetAuthorizedScopes(AppointmentPermissions.AppointmentRead)' "$service"
+          grep -Fq 'CurrentStaffContextReturnsNoAssignmentsWithoutAppointmentRead' "$api_test"
+          grep -Fq 'clinicalStaffProfileId' "$browser_test"
+          grep -Fq 'providerStaffId === manifest.clinicalStaffProfileId' "$browser_test"
+          grep -Fq '"/api/v1/me/staff-context"' "$browser_test"
+          echo "The appointment self-context endpoint is permission-scoped and real-Keycloak browser acceptance verifies the providerStaffId worklist."
+
       - name: Verify the Web browser acceptance searches the hospital catalogue API
         shell: bash
         run: |
