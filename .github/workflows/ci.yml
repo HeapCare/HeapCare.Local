@@ -478,7 +478,13 @@ jobs:
           grep -Fq 'queueResponses.length = 0;' "$browser_test"
           grep -Fq 'await expect(clinicalDepartment).toHaveValue(manifest.departmentAId!);' "$browser_test"
           grep -Fq 'if (await clinicalQueueDate.inputValue() !== manifest.queueDateLocal!)' "$browser_test"
-          echo "The appointment self-context endpoint is permission-scoped and real-Keycloak browser acceptance verifies scoped navigation, provider filtering and safe clinical queue auto-load."
+          grep -Fq 'clinicalAppointmentPatientId' "$browser_test"
+          grep -Fq 'clinicalAppointmentPatientFamilyName' "$browser_test"
+          grep -Fq 'url.searchParams.get("status") === "Booked"' "$browser_test"
+          grep -Fq 'url.searchParams.get("fromDate") === manifest.appointmentDateLocal' "$browser_test"
+          grep -Fq 'getByRole("region", { name: "My booked appointments" })' "$browser_test"
+          grep -Fq 'not.toContainText(manifest.clinicalAppointmentPatientId!)' "$browser_test"
+          echo "The appointment self-context endpoint is permission-scoped and real-Keycloak acceptance verifies the Overview and Clinical provider worklists, shared date filter and identity-safe display."
 
       - name: Verify real-Keycloak IPD coordinator starts from the Overview task shortcut
         shell: bash
