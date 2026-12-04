@@ -469,6 +469,36 @@ jobs:
           grep -Fq 'prescription-catalogue-search' "$browser_test"
           echo "The selected Web checkout exercises the actual hospital catalogue search route."
 
+      - name: Verify real-Keycloak IPD coordinator starts from the Overview task shortcut
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          app="HeapCare.Web/src/app/App.tsx"
+          overview="HeapCare.Web/src/features/overview/HospitalOverview.tsx"
+          actions="HeapCare.Web/src/features/overview/overviewStartActions.ts"
+          browser_test="HeapCare.Web/e2e-real/ipd-admission-request.spec.ts"
+          fixture="local/scripts/verify-authenticated-tenancy.py"
+
+          # Overview is reachable using the same effective inpatient permissions
+          # that expose the existing Admissions workspace; no baseline role grant.
+          grep -Fq 'canViewOverview = canReadAppointments || canReadQueue || canReadDailyCollection ||' "$app"
+          grep -Fq 'canReadInpatientRequests;' "$app"
+          grep -Fq 'canOpenAdmissions={canReadInpatientRequests}' "$app"
+          grep -Fq 'canOpenAdmissions: capabilities.canOpenAdmissions' "$actions"
+          grep -Fq 'title: "IPD admission requests"' "$actions"
+          grep -Fq 'href: "#admissions"' "$actions"
+
+          # The real OIDC coordinator acceptance must enter through Overview,
+          # follow the task shortcut, and only then approve the request.
+          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Overview")' "$browser_test"
+          grep -Fq 'getByRole("heading", { name: "Start with your work" })' "$browser_test"
+          grep -Fq 'getByRole("link", { name: "Open IPD admission requests" })' "$browser_test"
+          grep -Fq 'toHaveAttribute("href", "#admissions")' "$browser_test"
+          grep -Fq 'ensureTaskNavigationLinkVisible(page, "IPD admissions")' "$browser_test"
+          grep -Fq '"ipd-coordinator"' "$fixture"
+          grep -Fq 'ipd_approval_role_code' "$fixture"
+          echo "The IPD coordinator's real-Keycloak browser journey starts from the permission-aware Overview shortcut."
+ 
       - name: Verify Patient Chart prescription-history integration contract
         if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-chart-prescription-history-real-oidc-20261202') || github.ref == 'refs/heads/test/patient-chart-prescription-history-real-oidc-20261202'
         shell: bash
@@ -1037,6 +1067,7 @@ jobs:
 
           - Nine-service Docker Compose stack, API telemetry and persisted multi-tenant workflows.
           - Real Keycloak identities for a verified department-scoped requesting clinician and a separate Hospital-scoped admission coordinator.
+          - The Hospital-scoped coordinator opens Overview, follows the permission-gated "IPD admission requests" shortcut and then completes the existing reasoned approval journey; direct navigation is not used for this acceptance path.
           - Request submission only from the requesting clinician's own signed/closed OPD encounter.
           - Duplicate pending request rejected with HTTP 409.
           - Requesting clinician cancels a still-pending request with a required reason, then submits a new request from the same signed encounter; cancellation is retained as terminal history and the coordinator only sees the new Pending request.
