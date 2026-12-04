@@ -482,8 +482,8 @@ def seed_verified_clinician_for_ci(
     requester_subject: str,
     reviewer_subject: str,
     suffix: str,
-) -> None:
-    """Seed a synthetic reviewed clinician only in the ephemeral CI database.
+) -> str:
+    """Seed a synthetic reviewed clinician only in the ephemeral CI database and return its staff-profile ID.
 
     The browser E2E needs one genuine OIDC ClinicalUser identity that has a
     separately reviewed staff link, verified credential and active scoped
@@ -620,6 +620,39 @@ $heapcare_ci$;
     if result.returncode != 0:
         safe_error = (result.stderr or result.stdout or "no database output")[-2000:]
         raise RuntimeError(f"Could not seed the synthetic verified clinician fixture: {safe_error}")
+
+    # The browser manifest needs the exact synthetic provider ID so the
+    # provider-filtered appointment request can be asserted against the
+    # authenticated ClinicalUser's own reviewed staff link.
+    lookup_sql = (
+        'SELECT "Id"::text FROM staff_profiles '
+        f'WHERE "TenantId" = {tenant_sql}::uuid AND "StaffCode" = {staff_code_sql};'
+    )
+    lookup_command = [
+        *command[:-2],
+        "-At",
+        "-c",
+        lookup_sql,
+    ]
+    lookup = subprocess.run(
+        lookup_command,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if lookup.returncode != 0:
+        safe_error = (lookup.stderr or lookup.stdout or "no database output")[-2000:]
+        raise RuntimeError(f"Could not resolve the synthetic clinician staff-profile ID: {safe_error}")
+
+    staff_profile_ids = [value.strip() for value in lookup.stdout.splitlines() if value.strip()]
+    if len(staff_profile_ids) != 1:
+        raise RuntimeError(
+            "Expected exactly one synthetic clinician staff profile for the browser fixture; "
+            f"found {len(staff_profile_ids)}."
+        )
+
+    return staff_profile_ids[0]
 
 
 
@@ -1569,7 +1602,7 @@ def run() -> None:
     # Only the first synthetic ClinicalUser is an explicitly reviewed doctor.
     # The second membership intentionally has no provider link, credential or
     # privilege and exercises the real-Keycloak deny path.
-    seed_verified_clinician_for_ci(
+    clinical_staff_profile_id = seed_verified_clinician_for_ci(
         tenant_a,
         hospital_a,
         department_a,
@@ -5149,6 +5182,7 @@ SELECT json_build_object(
                 "clinicalPatientFamilyName": clinical_patient_family_name,
                 "clinicalPatientId": clinical_patient_id,
                 "clinicalHistoryEncounterId": clinical_encounter_id,
+                "clinicalStaffProfileId": clinical_staff_profile_id,
                 "prescriptionQueueEntryId": prescription_queue_id,
                 "prescriptionQueueTokenNumber": prescription_walk_in.get("tokenNumber"),
                 "prescriptionQueueDateLocal": prescription_walk_in.get("queueDateLocal"),
@@ -5211,6 +5245,7 @@ SELECT json_build_object(
         "clinicalPatientFamilyName",
         "clinicalPatientId",
         "clinicalHistoryEncounterId",
+        "clinicalStaffProfileId",
         "prescriptionQueueEntryId",
         "prescriptionQueueTokenNumber",
         "prescriptionQueueDateLocal",
