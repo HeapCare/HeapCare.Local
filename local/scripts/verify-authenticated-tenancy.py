@@ -14,6 +14,7 @@ import os
 import secrets
 import subprocess
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import urllib.error
@@ -482,7 +483,7 @@ def seed_verified_clinician_for_ci(
     requester_subject: str,
     reviewer_subject: str,
     suffix: str,
-) -> None:
+) -> str:
     """Seed a synthetic reviewed clinician only in the ephemeral CI database.
 
     The browser E2E needs one genuine OIDC ClinicalUser identity that has a
@@ -620,6 +621,25 @@ $heapcare_ci$;
     if result.returncode != 0:
         safe_error = (result.stderr or result.stdout or "no database output")[-2000:]
         raise RuntimeError(f"Could not seed the synthetic verified clinician fixture: {safe_error}")
+
+    # Return only the synthetic profile's opaque ID to the temporary browser
+    # manifest. The browser needs it to verify providerStaffId filtering; the
+    # ID is never printed into CI logs or copied to a persistent fixture.
+    lookup_sql = (
+        f'SELECT "Id"::text FROM staff_profiles '
+        f'WHERE "TenantId" = {tenant_sql}::uuid AND "StaffCode" = {staff_code_sql};'
+    )
+    lookup_command = command[:-2] + ["-tA", "-c", lookup_sql]
+    lookup = subprocess.run(
+        lookup_command, capture_output=True, text=True, check=False, timeout=30
+    )
+    if lookup.returncode != 0:
+        safe_error = (lookup.stderr or lookup.stdout or "no database output")[-2000:]
+        raise RuntimeError(f"Could not resolve the synthetic clinician profile ID: {safe_error}")
+    try:
+        return str(uuid.UUID(lookup.stdout.strip()))
+    except ValueError as error:
+        raise RuntimeError("The synthetic clinician fixture did not return one valid staff profile ID.") from error
 
 
 
@@ -1031,6 +1051,9 @@ def run() -> None:
             "The clinician governance permission catalogue is missing explicit custom-role grants: "
             f"{sorted(clinician_governance_permission_codes - assignable_codes)!r}"
         )
+
+    if "appointment.read" not in assignable_codes:
+        raise AssertionError("The appointment-read permission must remain explicitly assignable to custom roles.")
 
     baseline_roles = require_status(
         "List persisted tenant roles",
@@ -1455,6 +1478,57 @@ def run() -> None:
     ):
         raise AssertionError("Prescription custom role assignments returned unexpected status or effective scope.")
 
+    # The built-in ClinicalUser role deliberately does not grant appointment.read.
+    # Give only this synthetic, reviewed CI clinician a separate Department A
+    # custom-role assignment so the real-OIDC browser can exercise My appointments
+    # without expanding any baseline system-role grants.
+    provider_appointment_reader_role = require_status(
+        "Create synthetic provider appointment-reader role",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI Provider Appointment Reader",
+                "description": "Department-scoped read access for the signed-in provider's own appointment preview.",
+                "permissionCodes": ["appointment.read"],
+                "reason": "Verify the real-Keycloak My appointments provider filter.",
+            },
+        ),
+        201,
+    )
+    provider_appointment_role_code = provider_appointment_reader_role.get("code")
+    if (
+        not provider_appointment_role_code
+        or set(provider_appointment_reader_role.get("permissionCodes", [])) != {"appointment.read"}
+    ):
+        raise AssertionError("Provider appointment-reader role did not retain its single least-privilege grant.")
+    provider_appointment_assignment = require_status(
+        "Assign provider appointment read only to the verified clinician's Department A scope",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "roleCode": provider_appointment_role_code,
+                "scopes": [{"scopeType": "Department", "departmentId": department_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Synthetic Department A appointment-read scope for the provider worklist browser test.",
+            },
+        ),
+        201,
+    )
+    if (
+        provider_appointment_assignment.get("status") != "Active"
+        or provider_appointment_assignment.get("scopes") != [
+            {"scopeType": "Department", "hospitalId": hospital_a, "departmentId": department_a}
+        ]
+    ):
+        raise AssertionError("Provider appointment-read assignment returned an unexpected scope.")
+
     # IPD request and approval permissions are separate custom-role grants.
     # The requester role is Department-scoped; the coordinator role is Hospital-scoped.
     ipd_permission_codes = {
@@ -1569,7 +1643,7 @@ def run() -> None:
     # Only the first synthetic ClinicalUser is an explicitly reviewed doctor.
     # The second membership intentionally has no provider link, credential or
     # privilege and exercises the real-Keycloak deny path.
-    seed_verified_clinician_for_ci(
+    clinical_staff_profile_id = seed_verified_clinician_for_ci(
         tenant_a,
         hospital_a,
         department_a,
@@ -5135,6 +5209,7 @@ SELECT json_build_object(
                 "ipdUiQueueTokenNumber": ipd_ui_queue_token_number,
                 "ipdUiQueueDateLocal": ipd_ui_queue_date_local,
                 "ipdUiPatientFamilyName": ipd_ui_patient_family_name,
+                "clinicalStaffProfileId": clinical_staff_profile_id,
                 "clinicianGovernanceStaffId": clinician_staff_id,
                 "clinicianGovernanceStaffCode": clinician_staff["staffCode"],
                 "clinicianGovernanceTargetIdentityId": clinician_governance_target_identity_id,
@@ -5188,6 +5263,8 @@ SELECT json_build_object(
         for name in ("tenantAId", "tenantBId", "hospitalAId", "hospitalBId", "departmentAId")
     ):
         raise AssertionError("The ephemeral browser manifest is missing its synthetic tenant or organization IDs.")
+    if not browser_manifest.get("clinicalStaffProfileId"):
+        raise AssertionError("The ephemeral browser manifest is missing the linked ClinicalUser staff profile ID.")
 
     required_opd_fixture_fields = (
         "queueEntryId",
