@@ -477,7 +477,7 @@ jobs:
           overview="HeapCare.Web/src/features/overview/HospitalOverview.tsx"
           actions="HeapCare.Web/src/features/overview/overviewStartActions.ts"
           browser_test="HeapCare.Web/e2e-real/ipd-admission-request.spec.ts"
-          fixture="local/scripts/verify-authenticated-tenancy.py"
+          fixture="HeapCare.Local/local/scripts/verify-authenticated-tenancy.py"
 
           # Overview is reachable using the same effective inpatient permissions
           # that expose the existing Admissions workspace; no baseline role grant.
