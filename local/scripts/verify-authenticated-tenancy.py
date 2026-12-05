@@ -2606,6 +2606,7 @@ def run() -> None:
     zero_id = "00000000-0000-0000-0000-000000000000"
     ipd_routes = (
         ("GET", f"/api/v1/hospitals/{hospital_a}/ipd/admissions?page=1&pageSize=25", None),
+        ("GET", f"/api/v1/hospitals/{hospital_a}/ipd/beds", None),
         ("GET", f"/api/v1/hospitals/{hospital_a}/ipd/admissions/{zero_id}", None),
         ("POST", f"/api/v1/hospitals/{hospital_a}/ipd/admissions", {"patientId": zero_id}),
         (
@@ -2652,9 +2653,24 @@ def run() -> None:
         if context is None or context.get("role") != role:
             raise AssertionError(f"Expected persisted {role} context for tenant A; received {role_contexts!r}")
         permissions = set(context.get("permissions", []))
-        # Context permissions include the explicitly assigned custom roles
-        # created above; baseline role grants are asserted from the role
-        # catalogue itself, separately from these effective user contexts.
+        # None of the five baseline roles may receive IPD access before the
+        # hospital-approved role/scope matrix is accepted. Verify the
+        # effective context as well as the HTTP 403 route checks above.
+        ipd_permissions = {
+            "inpatient.read",
+            "inpatient.admit",
+            "inpatient.bed.assign",
+            "inpatient.bed.transfer",
+            "inpatient.admission.cancel",
+            "inpatient.admission.discharge",
+        }
+        unexpected_ipd = ipd_permissions & permissions
+        if unexpected_ipd:
+            raise AssertionError(
+                f"{role} unexpectedly received IPD permissions: {sorted(unexpected_ipd)!r}"
+            )
+        # Context permissions include explicitly assigned custom roles
+        # created above; expected baseline capabilities must still be present.
         missing = expected_role_permissions[role] - permissions
         if missing:
             raise AssertionError(f"{role} is missing expected persisted permissions: {sorted(missing)!r}")
