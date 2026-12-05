@@ -459,6 +459,17 @@ jobs:
           grep -Fq 'navigation group labels must be at least 11 CSS pixels' "$accessibility_test"
           echo "The selected Web checkout has 40px role-navigation targets and the six-role browser regression guard."
 
+      - name: Verify mobile navigation link target-size contract in selected Web checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          styles="HeapCare.Web/src/styles.css"
+          accessibility_test="HeapCare.Web/e2e-real/real-keycloak-authenticated-accessibility.spec.ts"
+          grep -Fq 'min-height: 40px;' "$styles"
+          grep -Fq 'mobile navigation links must be at least 40 CSS pixels high' "$accessibility_test"
+          grep -Fq 'page.setViewportSize({ width: 390, height: 844 })' "$accessibility_test"
+          echo "The selected Web checkout enforces 40px mobile navigation links and checks them at 390px for all six roles."
+
       - name: Verify the scoped-role user-context contract in selected API checkout
         shell: bash
         run: |
