@@ -878,7 +878,7 @@ jobs:
           CI: true
         run: |
           set -Eeuo pipefail
-          npx playwright test --config=playwright.config.ts e2e/opd-journey.spec.ts -g "staff-assisted OPD journey connects patient registration, walk-in, clinical sign-off and billing"
+          npx playwright test --config=playwright.config.ts e2e/opd-journey.spec.ts -g "clinical encounter start uses selected hospital timezone regardless of browser timezone"
 
       - name: Replay OPD terminal-state browser regression with deterministic API fixtures
         if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203'
