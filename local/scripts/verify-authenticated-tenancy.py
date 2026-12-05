@@ -2606,6 +2606,7 @@ def run() -> None:
     zero_id = "00000000-0000-0000-0000-000000000000"
     ipd_routes = (
         ("GET", f"/api/v1/hospitals/{hospital_a}/ipd/admissions?page=1&pageSize=25", None),
+        ("GET", f"/api/v1/hospitals/{hospital_a}/ipd/beds", None),
         ("GET", f"/api/v1/hospitals/{hospital_a}/ipd/admissions/{zero_id}", None),
         ("POST", f"/api/v1/hospitals/{hospital_a}/ipd/admissions", {"patientId": zero_id}),
         (
