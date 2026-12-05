@@ -4817,17 +4817,48 @@ SELECT json_build_object(
     if cancelled_api_readback.get("status") != "Cancelled":
         raise AssertionError(f"Cancelled appointment was unexpectedly revived: {cancelled_api_readback!r}")
 
-    # Publish a second non-overlapping session for one UI-cancel appointment
-    # and one already-checked-in appointment. The former is left Booked for
-    # the real browser workspace; the latter proves a 409 cannot orphan its
-    # durable queue entry.
-    cancellation_session_start = max(
-        datetime.now(appointment_zone) + timedelta(minutes=5),
-        appointment_end,
+    # Cancellation/check-in guard scenarios use a distinct synthetic provider.
+    # This keeps their slots independent of the browser-booking session above,
+    # including when the first session rolls forward to midnight. The checked-in
+    # guard is kept close to "now" so it always remains inside the API's
+    # -60/+30-minute check-in window during this longer acceptance script.
+    cancellation_provider_profile = require_status(
+        "HospitalAdmin can create a separate provider for appointment cancellation guard acceptance",
+        api.call(
+            "POST",
+            "/api/v1/staff",
+            tokens["shared"],
+            tenant_a,
+            {
+                "staffCode": f"CI-APPT-CANCEL-{suffix.upper()}",
+                "givenName": "HeapCare",
+                "middleName": "Cancellation",
+                "familyName": "Guard",
+                "providerDesignation": "Consultant",
+                "hospitalId": hospital_a,
+                "departmentId": department_a,
+                "effectiveFrom": datetime.now(appointment_zone).date().isoformat(),
+            },
+        ),
+        201,
+    )
+    cancellation_provider_staff_id = cancellation_provider_profile.get("id")
+    if not cancellation_provider_staff_id:
+        raise AssertionError("Cancellation guard provider profile did not return a staff ID.")
+    if not any(
+        assignment.get("hospitalId") == hospital_a
+        and assignment.get("departmentId") == department_a
+        and assignment.get("isActive") is True
+        for assignment in cancellation_provider_profile.get("assignments", [])
+    ):
+        raise AssertionError("Cancellation guard provider profile did not receive its active department assignment.")
+
+    # A separate provider means no overlap with the original browser-booking
+    # session is required. Start 10 minutes ahead and retain a 15-minute local
+    # session; if it crosses midnight, use the next local midnight.
+    cancellation_session_start = (
+        datetime.now(appointment_zone) + timedelta(minutes=10)
     ).replace(second=0, microsecond=0)
-    # Start exactly at the preceding appointment's end. Rounding up to a
-    # five-minute boundary can push the first check-in guard slot outside the
-    # API's +30-minute window when the booking fixture is intentionally future-dated.
     cancellation_session_end = cancellation_session_start + timedelta(minutes=15)
     if cancellation_session_end.date() != cancellation_session_start.date():
         # The integration script can reach this phase minutes after the first
@@ -4845,7 +4876,7 @@ SELECT json_build_object(
         raise AssertionError("Cancellation acceptance availability must remain within one local date.")
     cancellation_session_payload = {
         "departmentId": department_a,
-        "providerStaffId": provider_staff_id,
+        "providerStaffId": cancellation_provider_staff_id,
         "localDate": cancellation_session_date,
         "startLocalTime": cancellation_session_start.time().isoformat(timespec="seconds"),
         "endLocalTime": cancellation_session_end.time().isoformat(timespec="seconds"),
