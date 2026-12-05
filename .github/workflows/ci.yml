@@ -484,7 +484,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          tenancy_script="local/scripts/verify-authenticated-tenancy.py"
+          tenancy_script="HeapCare.Local/local/scripts/verify-authenticated-tenancy.py"
           grep -Fq 'CI-APPT-CANCEL-' "$tenancy_script"
           grep -Fq 'datetime.now(appointment_zone) + timedelta(minutes=10)' "$tenancy_script"
           grep -Fq '"providerStaffId": cancellation_provider_staff_id' "$tenancy_script"
