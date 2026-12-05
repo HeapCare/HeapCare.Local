@@ -470,6 +470,16 @@ jobs:
           grep -Fq 'page.setViewportSize({ width: 390, height: 844 })' "$accessibility_test"
           echo "The selected Web checkout enforces 40px mobile navigation links and checks them at 390px for all six roles."
 
+      - name: Verify cancelled-clinical-encounter regression in selected Web checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          journey_spec="HeapCare.Web/e2e/opd-journey.spec.ts"
+          grep -Fq 'ClinicalUser sees a cancelled encounter as stopped before identity confirmation' "$journey_spec"
+          grep -Fq 'Patient identity confirmation is still required before viewing chart details.' "$journey_spec"
+          grep -Fq 'encounterCreateRequests).toHaveLength(0)' "$journey_spec"
+          echo "The selected Web OPD journey suite includes the cancelled-terminal-state and identity-gate regression."
+
       - name: Verify the scoped-role user-context contract in selected API checkout
         shell: bash
         run: |
