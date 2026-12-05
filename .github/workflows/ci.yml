@@ -480,6 +480,16 @@ jobs:
           grep -Fq 'encounterCreateRequests).toHaveLength(0)' "$journey_spec"
           echo "The selected Web OPD journey suite includes the cancelled-terminal-state and identity-gate regression."
 
+      - name: Verify appointment cancellation guard uses an isolated time-safe provider
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          tenancy_script="local/scripts/verify-authenticated-tenancy.py"
+          grep -Fq 'CI-APPT-CANCEL-' "$tenancy_script"
+          grep -Fq 'datetime.now(appointment_zone) + timedelta(minutes=10)' "$tenancy_script"
+          grep -Fq '"providerStaffId": cancellation_provider_staff_id' "$tenancy_script"
+          echo "The check-in guard has its own provider and a bounded near-current synthetic slot."
+
       - name: Verify the scoped-role user-context contract in selected API checkout
         shell: bash
         run: |
