@@ -470,6 +470,17 @@ jobs:
           grep -Fq 'page.setViewportSize({ width: 390, height: 844 })' "$accessibility_test"
           echo "The selected Web checkout enforces 40px mobile navigation links and checks them at 390px for all six roles."
 
+      - name: Verify mobile navigation keyboard-focus contract in selected Web checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          accessibility_test="HeapCare.Web/e2e-real/real-keycloak-authenticated-accessibility.spec.ts"
+          grep -Fq 'mobile navigation destinations must have an accessible name' "$accessibility_test"
+          grep -Fq 'must be able to reach a mobile navigation destination with a visible keyboard focus indicator' "$accessibility_test"
+          grep -Fq 'active.matches(":focus-visible")' "$accessibility_test"
+          grep -Fq 'Number.parseFloat(style.outlineWidth) >= 2' "$accessibility_test"
+          echo "The selected Web checkout tests named mobile navigation destinations and visible keyboard focus across the six persisted roles."
+
       - name: Verify the scoped-role user-context contract in selected API checkout
         shell: bash
         run: |
