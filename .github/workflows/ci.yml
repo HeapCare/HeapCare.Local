@@ -427,14 +427,16 @@ jobs:
           done
 
       - name: Verify OPD terminal-state UI contracts in the exact selected API/Web checkouts
-        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203'
+        if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203'
         shell: bash
         run: |
           set -Eeuo pipefail
           api_sha="$(git -C HeapCare.Api rev-parse HEAD)"
           web_sha="$(git -C HeapCare.Web rev-parse HEAD)"
-          test "$api_sha" = "68c571d3cf69c9b8922a846cb8f3b6e0a256f1cc"
-          test "$web_sha" = "6822a52ecbbfa04dc69acd64d76182243d9958e5"
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            test "$api_sha" = "68c571d3cf69c9b8922a846cb8f3b6e0a256f1cc"
+            test "$web_sha" = "6822a52ecbbfa04dc69acd64d76182243d9958e5"
+          fi
           component="HeapCare.Web/src/features/patientJourney/PatientJourneyProgress.tsx"
           app="HeapCare.Web/src/app/App.tsx"
           browser_test="HeapCare.Web/e2e/opd-journey.spec.ts"
@@ -526,7 +528,7 @@ jobs:
           echo "The selected Web checkout exercises the actual hospital catalogue search route."
 
       - name: Verify Patient Chart prescription-history integration contract
-        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-chart-prescription-history-real-oidc-20261202') || github.ref == 'refs/heads/test/patient-chart-prescription-history-real-oidc-20261202'
+        if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/patient-chart-prescription-history-real-oidc-20261202') || github.ref == 'refs/heads/test/patient-chart-prescription-history-real-oidc-20261202'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -889,8 +891,9 @@ jobs:
           set -Eeuo pipefail
           npx playwright test --config=playwright.config.ts e2e/opd-journey.spec.ts
 
-      - name: Replay OPD terminal-state browser regression with deterministic API fixtures
-        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203'
+      - name: Run OPD journey browser regression suite (queue guidance and terminal states)
+        id: opd_journey_regression
+        if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203'
         working-directory: HeapCare.Web
         env:
           CI: true
@@ -899,7 +902,7 @@ jobs:
           npx playwright test --config=playwright.config.ts e2e/opd-journey.spec.ts
 
       - name: Generate run-specific PASSED OPD terminal-state acceptance note
-        if: success() && ((github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203')
+        if: success() && steps.opd_journey_regression.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203')
         working-directory: HeapCare.Local
         shell: bash
         run: |
@@ -931,7 +934,7 @@ jobs:
           EOF
 
       - name: Generate run-specific FAILED OPD terminal-state acceptance note
-        if: failure() && ((github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203')
+        if: failure() && steps.opd_journey_regression.outcome == 'failure' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203')
         working-directory: HeapCare.Local
         shell: bash
         run: |
