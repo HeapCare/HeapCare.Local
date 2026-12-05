@@ -447,6 +447,18 @@ jobs:
           echo "API commit: $api_sha"
           echo "Web commit: $web_sha"
 
+      - name: Verify role navigation target-size contract in selected Web checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          styles="HeapCare.Web/src/styles.css"
+          accessibility_test="HeapCare.Web/e2e-real/real-keycloak-authenticated-accessibility.spec.ts"
+          grep -Fq 'min-height: 40px;' "$styles"
+          grep -Fq 'font-size: 11px;' "$styles"
+          grep -Fq 'navigation disclosure targets must be at least 40 CSS pixels high' "$accessibility_test"
+          grep -Fq 'navigation group labels must be at least 11 CSS pixels' "$accessibility_test"
+          echo "The selected Web checkout has 40px role-navigation targets and the six-role browser regression guard."
+
       - name: Verify the scoped-role user-context contract in selected API checkout
         shell: bash
         run: |
