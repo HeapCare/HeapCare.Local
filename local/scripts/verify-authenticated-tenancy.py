@@ -4433,7 +4433,7 @@ SELECT json_build_object(
             next_local_date.year, next_local_date.month, next_local_date.day,
             0, 0, tzinfo=appointment_zone
         )
-        appointment_end = appointment_start + timedelta(minutes=5)
+        appointment_end = appointment_start + timedelta(minutes=10)
     appointment_date = appointment_start.date().isoformat()
 
     provider_profile = require_status(
