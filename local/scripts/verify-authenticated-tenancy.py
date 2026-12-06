@@ -4419,7 +4419,11 @@ SELECT json_build_object(
     appointment_start = (
         datetime.now(appointment_zone) + timedelta(minutes=10)
     ).replace(second=0, microsecond=0)
-    appointment_end = appointment_start + timedelta(minutes=5)
+    # Keep two consecutive slots in this one browser-booking session. The API
+    # cancellation lifecycle consumes the first; the browser must book the
+    # second because a cancelled appointment deliberately does not release
+    # its original slot for reuse.
+    appointment_end = appointment_start + timedelta(minutes=10)
     if appointment_end.date() != appointment_start.date():
         # Never publish a local availability window that wraps over midnight.
         # Moving to the next local midnight keeps this test slot future-dated
@@ -4560,13 +4564,17 @@ SELECT json_build_object(
     available_provider_slots = [
         item for item in provider_slots if item.get("isAvailable") is True
     ]
-    if len(available_provider_slots) != 1:
+    available_provider_slots.sort(key=lambda item: item.get("startsAtUtc") or "")
+    if len(available_provider_slots) != 2:
         raise AssertionError(
-            f"Expected exactly one available synthetic appointment slot; received {provider_slots!r}"
+            f"Expected two available synthetic appointment slots; received {provider_slots!r}"
         )
-    appointment_slot_starts_at_utc = available_provider_slots[0].get("startsAtUtc")
-    if not appointment_slot_starts_at_utc:
-        raise AssertionError("Synthetic appointment slot did not return its UTC start instant.")
+    cancellation_api_slot_starts_at_utc = available_provider_slots[0].get("startsAtUtc")
+    appointment_slot_starts_at_utc = available_provider_slots[1].get("startsAtUtc")
+    if not cancellation_api_slot_starts_at_utc or not appointment_slot_starts_at_utc:
+        raise AssertionError("Synthetic appointment slots did not return both UTC start instants.")
+    if cancellation_api_slot_starts_at_utc == appointment_slot_starts_at_utc:
+        raise AssertionError("API cancellation and PatientRegistrar browser booking must use different slots.")
 
     appointment_patient_family_name = f"Appointment-{suffix}"
     appointment_patient_payload = {
@@ -4647,12 +4655,13 @@ SELECT json_build_object(
     if not clinical_preview_patient_id:
         raise AssertionError("Clinical preview patient registration returned no ID.")
 
+    clinical_preview_end = appointment_start + timedelta(minutes=5)
     clinical_preview_session_payload = {
         "departmentId": department_a,
         "providerStaffId": clinical_staff_profile_id,
         "localDate": appointment_date,
         "startLocalTime": appointment_start.time().isoformat(timespec="seconds"),
-        "endLocalTime": appointment_end.time().isoformat(timespec="seconds"),
+        "endLocalTime": clinical_preview_end.time().isoformat(timespec="seconds"),
         "slotDurationMinutes": 5,
         "timeZoneId": "Asia/Kolkata",
     }
@@ -4716,9 +4725,9 @@ SELECT json_build_object(
             "Synthetic clinical preview appointment was not assigned to the verified clinician as Booked."
         )
 
-    # Cancellation lifecycle acceptance uses a separate appointment on the
-    # already-published browser slot. It is cancelled before the browser books
-    # that slot, so the real UI journey can still consume the same availability.
+    # Cancellation lifecycle acceptance reserves the first slot from the
+    # two-slot provider session. A cancelled appointment does not release its
+    # slot, so the browser journey uses the distinct second slot below.
     cancellation_api_appointment = require_status(
         "PatientRegistrar can book a synthetic appointment for cancellation acceptance",
         api.call(
@@ -4729,7 +4738,7 @@ SELECT json_build_object(
             {
                 "availabilitySessionId": appointment_session_id,
                 "patientId": appointment_patient_id,
-                "slotStartsAtUtc": appointment_slot_starts_at_utc,
+                "slotStartsAtUtc": cancellation_api_slot_starts_at_utc,
                 "reason": "Synthetic cancellation lifecycle acceptance",
             },
         ),
@@ -4797,7 +4806,7 @@ SELECT json_build_object(
         {
             "availabilitySessionId": appointment_session_id,
             "patientId": appointment_patient_id,
-            "slotStartsAtUtc": appointment_slot_starts_at_utc,
+            "slotStartsAtUtc": cancellation_api_slot_starts_at_utc,
             "reason": "Must not revive cancelled appointment",
         },
     )
