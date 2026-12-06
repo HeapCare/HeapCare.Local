@@ -553,6 +553,10 @@ jobs:
           queue_tasks="HeapCare.Web/src/features/overview/overviewQueueTasks.ts"
           ipd_browser_test="HeapCare.Web/e2e-real/ipd-admission-request.spec.ts"
           clinical_browser_test="HeapCare.Web/e2e-real/real-keycloak-pkce.spec.ts"
+          role_browser_test="HeapCare.Web/e2e-real/real-keycloak-pkce.spec.ts"
+          governance_browser_test="HeapCare.Web/e2e-real/clinician-governance.spec.ts"
+          access_browser_test="HeapCare.Web/e2e-real/real-keycloak-authenticated-accessibility.spec.ts"
+          navigation_helper="HeapCare.Web/e2e-real/task-navigation.ts"
           fixture="HeapCare.Local/local/scripts/verify-authenticated-tenancy.py"
 
           # My work is reachable from existing clinical and IPD capabilities;
@@ -591,7 +595,28 @@ jobs:
           grep -Fq 'ensureTaskNavigationLinkVisible(page, "IPD admissions")' "$ipd_browser_test"
           grep -Fq '"ipd-coordinator"' "$fixture"
           grep -Fq 'ipd_approval_role_code' "$fixture"
-          echo "My work clinical and IPD task shortcuts retain their existing role and scope gates."
+
+          # Shared real-Keycloak helper and role scenarios must use production labels.
+          grep -Fq '"Today\'s work": "My work"' "$navigation_helper"
+          grep -Fq '"Patient desk": "Patient journey"' "$navigation_helper"
+          grep -Fq '"Register a patient": "Patient journey"' "$navigation_helper"
+          grep -Fq '"Arrival queue": "Patient journey"' "$navigation_helper"
+          grep -Fq '"Clinical worklist": "Clinical care"' "$navigation_helper"
+          grep -Fq '"Admission decisions": "Clinical care"' "$navigation_helper"
+          grep -Fq '"Billing and payments": "Hospital operations"' "$navigation_helper"
+          grep -Fq '"Facility and beds": "Hospital operations"' "$navigation_helper"
+          grep -Fq '"Staff and providers": "Administration"' "$navigation_helper"
+          grep -Fq '"Patient identifiers": "Administration"' "$navigation_helper"
+          grep -Fq '"Team access": "Administration"' "$navigation_helper"
+          grep -Fq '"Roles and permissions": "Administration"' "$navigation_helper"
+          grep -Fq 'visible: ["Register a patient", "Patient desk", "Appointments", "Arrival queue", "Billing and payments"]' "$role_browser_test"
+          grep -Fq 'visible: ["Clinical worklist", "Facility and beds"]' "$role_browser_test"
+          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Staff and providers")' "$governance_browser_test"
+          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Roles and permissions")' "$access_browser_test"
+          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Clinical worklist")' "$ipd_browser_test"
+          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Admission decisions")' "$ipd_browser_test"
+
+          echo "Persisted-role browser acceptance uses current task-first labels and retains the existing role/scope gates."
 
       - name: Verify the Web browser acceptance searches the hospital catalogue API
         shell: bash
