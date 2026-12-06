@@ -1,1 +1,0 @@
-Patient Chart section acceptance uses the real persisted ClinicalUser and prescription-authorized clinician in the real-Keycloak browser suite.
