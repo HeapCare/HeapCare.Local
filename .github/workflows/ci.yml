@@ -600,7 +600,7 @@ jobs:
           grep -Fq 'ipd_approval_role_code' "$fixture"
 
           # Shared real-Keycloak helper and role scenarios must use production labels.
-          grep -Fq '"Today\'s work": "My work"' "$navigation_helper"
+          grep -Fq "\"Today's work\": \"My work\"" "$navigation_helper"
           grep -Fq '"Patient desk": "Patient journey"' "$navigation_helper"
           grep -Fq '"Register a patient": "Patient journey"' "$navigation_helper"
           grep -Fq '"Arrival queue": "Patient journey"' "$navigation_helper"
