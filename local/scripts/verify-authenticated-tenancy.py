@@ -4411,13 +4411,13 @@ SELECT json_build_object(
     # endpoints. Leave the slot unbooked so the PatientRegistrar browser journey
     # performs the actual booking and appointment check-in.
     appointment_zone = ZoneInfo("Asia/Kolkata")
-    # Give the browser suite enough time to reach the PatientRegistrar booking
-    # flow after the nine-service stack/restore checks. A five-minute lead can
-    # expire before a PR-triggered runner reaches Chromium. Keep the slot within
-    # the API's +30-minute check-in window and use a short, isolated slot so the
-    # later cancellation guard session remains adjacent and non-overlapping.
+    # Keep the first browser-booking slot future-dated without consuming the
+    # entire API check-in window. The later synthetic guard session begins at
+    # max(now + 5 minutes, appointment_end); a 10-minute initial lead keeps
+    # that adjacent, non-overlapping guard slot inside the API's +30-minute
+    # window even after the earlier identity, invitation and billing checks.
     appointment_start = (
-        datetime.now(appointment_zone) + timedelta(minutes=20)
+        datetime.now(appointment_zone) + timedelta(minutes=10)
     ).replace(second=0, microsecond=0)
     appointment_end = appointment_start + timedelta(minutes=5)
     if appointment_end.date() != appointment_start.date():
