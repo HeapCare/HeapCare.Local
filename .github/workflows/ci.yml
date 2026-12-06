@@ -542,7 +542,7 @@ jobs:
           grep -Fq 'not.toContainText(manifest.clinicalAppointmentPatientId!)' "$browser_test"
           echo "The appointment self-context endpoint is permission-scoped and real-Keycloak acceptance verifies the Overview and Clinical provider worklists, shared date filter and identity-safe display."
 
-      - name: Verify real-Keycloak IPD coordinator starts from the Overview task shortcut
+      - name: Verify role-aware My work clinical and IPD task hand-offs
         shell: bash
         run: |
           set -Eeuo pipefail
