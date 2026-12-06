@@ -547,45 +547,46 @@ jobs:
         run: |
           set -Eeuo pipefail
           app="HeapCare.Web/src/app/App.tsx"
-          overview="HeapCare.Web/src/features/overview/HospitalOverview.tsx"
-          actions="HeapCare.Web/src/features/overview/overviewStartActions.ts"
-          browser_test="HeapCare.Web/e2e-real/ipd-admission-request.spec.ts"
-          fixture="HeapCare.Local/local/scripts/verify-authenticated-tenancy.py"
-
-          # Overview is reachable using the same effective inpatient permissions
-          # that expose the existing Admissions workspace; no baseline role grant.
           selection="HeapCare.Web/src/app/workspaceSelection.ts"
           overview="HeapCare.Web/src/features/overview/HospitalOverview.tsx"
+          actions="HeapCare.Web/src/features/overview/overviewStartActions.ts"
           queue_tasks="HeapCare.Web/src/features/overview/overviewQueueTasks.ts"
-          browser_test="HeapCare.Web/e2e-real/real-keycloak-pkce.spec.ts"
-          if grep -Fq 'const canViewOverview = canViewHospitalOverview({' "$app" &&
-             grep -Fq 'canReadClinical: isClinicalWorkspace' "$app" &&
-             grep -Fq 'canReadInpatientRequests,' "$app" &&
-             grep -Fq 'export function canViewHospitalOverview(capabilities: OverviewVisibilityCapabilities)' "$selection" &&
-             grep -Fq 'return Object.values(capabilities).some(Boolean)' "$selection" &&
-             grep -Fq 'canManageClinicalEncounter={hasPermission("encounter.manage")}' "$app" &&
-             grep -Fq 'canReadClinical && canManageClinicalEncounter' "$overview" &&
-             grep -Fq 'Clinical work in progress' "$overview" &&
-             grep -Fq 'entry.status === "InProgress"' "$queue_tasks" &&
-             grep -Fq 'const clinicalHandOff = page.getByRole("region", { name: "Clinical work in progress" });' "$browser_test" &&
-             grep -Fq 'manifest.queueTokenNumber' "$browser_test" &&
-             grep -Fq 'not.toContainText(manifest.queueEntryId!)' "$browser_test" &&
-             grep -Fq 'not.toContainText(manifest.patientFamilyName!)' "$browser_test"; then
+          ipd_browser_test="HeapCare.Web/e2e-real/ipd-admission-request.spec.ts"
+          clinical_browser_test="HeapCare.Web/e2e-real/real-keycloak-pkce.spec.ts"
+          fixture="HeapCare.Local/local/scripts/verify-authenticated-tenancy.py"
+
+          # My work is reachable from existing clinical and IPD capabilities;
+          # the task panels retain their own stricter permissions.
+          grep -Fq 'const canViewOverview = canViewHospitalOverview({' "$app"
+          grep -Fq 'canReadClinical: isClinicalWorkspace' "$app"
+          grep -Fq 'canReadInpatientRequests,' "$app"
+          grep -Fq 'export function canViewHospitalOverview(capabilities: OverviewVisibilityCapabilities)' "$selection"
+          grep -Fq 'return Object.values(capabilities).some(Boolean)' "$selection"
+
+          # Clinical work is shown only to encounter managers, remains status-only,
+          # and the persisted ClinicalUser OIDC journey verifies identity minimization.
+          grep -Fq 'canManageClinicalEncounter={hasPermission("encounter.manage")}' "$app"
+          grep -Fq 'canReadClinical && canManageClinicalEncounter' "$overview"
+          grep -Fq 'Clinical work in progress' "$overview"
+          grep -Fq 'entry.status === "InProgress"' "$queue_tasks"
+          grep -Fq 'const clinicalHandOff = page.getByRole("region", { name: "Clinical work in progress" });' "$clinical_browser_test"
+          grep -Fq 'manifest.queueTokenNumber' "$clinical_browser_test"
+          grep -Fq 'not.toContainText(manifest.queueEntryId!)' "$clinical_browser_test"
+          grep -Fq 'not.toContainText(manifest.patientFamilyName!)' "$clinical_browser_test"
+
+          # Keep the existing IPD coordinator navigation acceptance intact.
           grep -Fq 'canOpenAdmissions={canReadInpatientRequests}' "$app"
           grep -Fq 'admissions: capabilities.canOpenAdmissions' "$actions"
           grep -Fq 'title: "IPD admission requests"' "$actions"
           grep -Fq 'href: "#admissions"' "$actions"
-
-          # The real OIDC coordinator acceptance must enter through Overview,
-          # follow the task shortcut, and only then approve the request.
-          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Overview")' "$browser_test"
-          grep -Fq 'getByRole("heading", { name: "Start with your work" })' "$browser_test"
-          grep -Fq 'getByRole("link", { name: "Open IPD admission requests" })' "$browser_test"
-          grep -Fq 'toHaveAttribute("href", "#admissions")' "$browser_test"
-          grep -Fq 'ensureTaskNavigationLinkVisible(page, "IPD admissions")' "$browser_test"
+          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Overview")' "$ipd_browser_test"
+          grep -Fq 'getByRole("heading", { name: "Start with your work" })' "$ipd_browser_test"
+          grep -Fq 'getByRole("link", { name: "Open IPD admission requests" })' "$ipd_browser_test"
+          grep -Fq 'toHaveAttribute("href", "#admissions")' "$ipd_browser_test"
+          grep -Fq 'ensureTaskNavigationLinkVisible(page, "IPD admissions")' "$ipd_browser_test"
           grep -Fq '"ipd-coordinator"' "$fixture"
           grep -Fq 'ipd_approval_role_code' "$fixture"
-          echo "The IPD coordinator's real-Keycloak browser journey starts from the permission-aware Overview shortcut."
+          echo "My work clinical and IPD task shortcuts retain their existing role and scope gates."
 
       - name: Verify the Web browser acceptance searches the hospital catalogue API
         shell: bash
