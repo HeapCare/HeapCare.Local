@@ -988,7 +988,7 @@ jobs:
           EOF
 
       - name: Generate run-specific FAILED OPD terminal-state acceptance note
-        if: failure() && steps.opd_journey_regression.outcome == 'failure' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261205' || github.event.pull_request.head.ref == 'ci/verify-cancelled-encounter-e2e-rebased-20261206')) || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203')
+        if: failure() && steps.opd_journey_regression.outcome == 'failure' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203' || github.event.pull_request.head.ref == 'ci/verify-cancelled-encounter-e2e-rebased-20261206')) || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203')
         working-directory: HeapCare.Local
         shell: bash
         run: |
