@@ -616,7 +616,7 @@ jobs:
           grep -Fq 'setActiveChartSection("consultation")' "$workspace"
           grep -Fq 'name: "Patient Chart sections"' "$browser_test"
           grep -Fq 'chartSections.getByRole("button", { name: "Visit history" }).click();' "$browser_test"
-          grep -Fq 'chartSections.getByRole("button", { name: "Prescriptions" })).toHaveCount(0)' "$browser_test"
+          grep -Fq 'chartSections.getByRole("button", { name: "Prescriptions" })).toBeVisible()' "$browser_test"
           grep -Fq 'assignment.permissions.includes("prescription.manage")' "$browser_test"
           grep -Fq 'chartSections.getByRole("button", { name: "Prescriptions" }).click();' "$browser_test"
           echo "Real-Keycloak browser coverage verifies ClinicalUser section visibility and the separate department-scoped prescription capability."
