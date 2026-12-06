@@ -481,6 +481,26 @@ jobs:
           grep -Fq 'Number.parseFloat(style.outlineWidth) >= 2' "$accessibility_test"
           echo "The selected Web checkout tests named mobile navigation destinations and visible keyboard focus across the six persisted roles."
 
+      - name: Verify cancelled-clinical-encounter regression in selected Web checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          journey_spec="HeapCare.Web/e2e/opd-journey.spec.ts"
+          grep -Fq 'ClinicalUser sees a cancelled encounter as stopped before identity confirmation' "$journey_spec"
+          grep -Fq 'Patient identity confirmation is still required before viewing chart details.' "$journey_spec"
+          grep -Fq 'encounterCreateRequests).toHaveLength(0)' "$journey_spec"
+          echo "The selected Web OPD journey suite includes the cancelled-terminal-state and identity-gate regression."
+
+      - name: Verify appointment cancellation guard uses an isolated time-safe provider
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          tenancy_script="HeapCare.Local/local/scripts/verify-authenticated-tenancy.py"
+          grep -Fq 'CI-APPT-CANCEL-' "$tenancy_script"
+          grep -Fq 'datetime.now(appointment_zone) + timedelta(minutes=10)' "$tenancy_script"
+          grep -Fq '"providerStaffId": cancellation_provider_staff_id' "$tenancy_script"
+          echo "The check-in guard has its own provider and a bounded near-current synthetic slot."
+
       - name: Verify the scoped-role user-context contract in selected API checkout
         shell: bash
         run: |
@@ -927,7 +947,7 @@ jobs:
 
       - name: Run OPD journey browser regression suite (queue guidance and terminal states)
         id: opd_journey_regression
-        if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203'
+        if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203' || github.event.pull_request.head.ref == 'ci/verify-cancelled-encounter-e2e-rebased-20261206')) || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203'
         working-directory: HeapCare.Web
         env:
           CI: true
@@ -936,7 +956,7 @@ jobs:
           npx playwright test --config=playwright.config.ts e2e/opd-journey.spec.ts
 
       - name: Generate run-specific PASSED OPD terminal-state acceptance note
-        if: success() && steps.opd_journey_regression.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203')
+        if: success() && steps.opd_journey_regression.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203' || github.event.pull_request.head.ref == 'ci/verify-cancelled-encounter-e2e-rebased-20261206')) || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203')
         working-directory: HeapCare.Local
         shell: bash
         run: |
@@ -968,7 +988,7 @@ jobs:
           EOF
 
       - name: Generate run-specific FAILED OPD terminal-state acceptance note
-        if: failure() && steps.opd_journey_regression.outcome == 'failure' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203') || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203')
+        if: failure() && steps.opd_journey_regression.outcome == 'failure' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'test/opd-journey-terminal-state-real-oidc-20261203' || github.event.pull_request.head.ref == 'ci/verify-cancelled-encounter-e2e-rebased-20261206')) || github.ref == 'refs/heads/test/opd-journey-terminal-state-real-oidc-20261203')
         working-directory: HeapCare.Local
         shell: bash
         run: |
