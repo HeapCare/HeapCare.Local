@@ -564,11 +564,11 @@ jobs:
 
           # The real OIDC coordinator acceptance must enter through Overview,
           # follow the task shortcut, and only then approve the request.
-          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Overview")' "$browser_test"
+          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Today\'s work")' "$browser_test"
           grep -Fq 'getByRole("heading", { name: "Start with your work" })' "$browser_test"
           grep -Fq 'getByRole("link", { name: "Open IPD admission requests" })' "$browser_test"
           grep -Fq 'toHaveAttribute("href", "#admissions")' "$browser_test"
-          grep -Fq 'ensureTaskNavigationLinkVisible(page, "IPD admissions")' "$browser_test"
+          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Admission decisions")' "$browser_test"
           grep -Fq '"ipd-coordinator"' "$fixture"
           grep -Fq 'ipd_approval_role_code' "$fixture"
           echo "The IPD coordinator's real-Keycloak browser journey starts from the permission-aware Overview shortcut."
