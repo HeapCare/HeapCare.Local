@@ -555,8 +555,8 @@ jobs:
 
           # Overview is reachable using the same effective inpatient permissions
           # that expose the existing Admissions workspace; no baseline role grant.
-          grep -Fq 'canViewOverview = canReadAppointments || canReadQueue || canReadDailyCollection ||' "$app"
-          grep -Fq 'canReadInpatientRequests;' "$app"
+          grep -Fq 'const canViewOverview = canViewHospitalOverview({' "$app"
+          grep -Fq 'canReadInpatientRequests,' "$app"
           grep -Fq 'canOpenAdmissions={canReadInpatientRequests}' "$app"
           grep -Fq 'admissions: capabilities.canOpenAdmissions' "$actions"
           grep -Fq 'title: "IPD admission requests"' "$actions"
