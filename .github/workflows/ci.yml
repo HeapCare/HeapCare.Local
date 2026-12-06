@@ -564,7 +564,7 @@ jobs:
 
           # The real OIDC coordinator acceptance must enter through Overview,
           # follow the task shortcut, and only then approve the request.
-          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Today\'s work")' "$browser_test"
+          grep -Fq "ensureTaskNavigationLinkVisible(page, \"Today's work\")" "$browser_test"
           grep -Fq 'getByRole("heading", { name: "Start with your work" })' "$browser_test"
           grep -Fq 'getByRole("link", { name: "Open IPD admission requests" })' "$browser_test"
           grep -Fq 'toHaveAttribute("href", "#admissions")' "$browser_test"
