@@ -583,7 +583,7 @@ jobs:
           grep -Fq 'admissions: capabilities.canOpenAdmissions' "$actions"
           grep -Fq 'title: "IPD admission requests"' "$actions"
           grep -Fq 'href: "#admissions"' "$actions"
-          grep -Fq 'ensureTaskNavigationLinkVisible(page, "Today\'s work")' "$ipd_browser_test"
+          grep -Fq "ensureTaskNavigationLinkVisible(page, \"Today's work\")" "$ipd_browser_test"
           grep -Fq '"My work": "nav-my-work"' HeapCare.Web/e2e-real/task-navigation.ts
           grep -Fq 'getByRole("heading", { name: "Start with your work" })' "$ipd_browser_test"
           grep -Fq 'getByRole("link", { name: "Open IPD admission requests" })' "$ipd_browser_test"
