@@ -839,6 +839,17 @@ jobs:
           echo "Running the merged nine-service verification, including real API-to-Jaeger/Npgsql and Collector metrics checks..."
           bash local/scripts/verify-stack.sh
 
+      - name: Prepare Node and Playwright before time-sensitive acceptance fixtures
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Web dependencies and Playwright browsers before fixture seeding
+        working-directory: HeapCare.Web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium firefox webkit
+
       - name: Verify real Keycloak-issued identities and persisted multi-tenant workflows
         working-directory: HeapCare.Local
         env:
@@ -967,20 +978,12 @@ jobs:
 
           echo "The isolated restore check passed. This is a logical dump/restore smoke test, not provider PITR or a production disaster-recovery drill."
 
-      - name: Install Node.js for real browser acceptance
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
       - name: Run real Keycloak Authorization Code + PKCE browser acceptance on Chromium
         working-directory: HeapCare.Web
         env:
           HEAPCARE_BROWSER_TEST_USER_FILE: ${{ runner.temp }}/heapcare-browser-user.json
           PLAYWRIGHT_BROWSER: chromium
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium firefox webkit
-          npm run test:e2e:real-oidc
+        run: npm run test:e2e:real-oidc
 
       - name: Run authenticated six-role accessibility baseline on Firefox and WebKit
         working-directory: HeapCare.Web
