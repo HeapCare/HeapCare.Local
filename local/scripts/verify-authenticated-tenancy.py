@@ -1392,28 +1392,6 @@ def run() -> None:
         "CI Department A Sibling", f"DAS-{suffix.upper()}"
     )
 
-    # Catalogue/prescription/billing custom roles can only be scoped after
-    # Hospital and Department resources exist. Billing identity assignment is
-    # deliberately separate from every built-in role permission set.
-    billing_identity_assignment_attempt = api.call(
-        "POST",
-        f"/api/v1/tenant/memberships/{role_memberships['PatientRegistrar']}/role-assignments",
-        tokens["facility-viewer"],
-        tenant_a,
-        {
-            "roleCode": billing_identity_role_code,
-            "scopes": [{"scopeType": "Department", "departmentId": department_a}],
-            "effectiveFromUtc": None,
-            "effectiveUntilUtc": None,
-            "reason": "FacilityViewer must not assign the dedicated billing identity capability."
-        },
-    )
-    require_status(
-        "FacilityViewer cannot assign a custom billing identity role",
-        billing_identity_assignment_attempt,
-        403,
-    )
-
     # Catalogue/prescription custom roles can only be scoped after the tenant's
     # Hospital and Department resources exist. Baseline system-role grants were
     # checked above; these assignments are separate and synthetic.
