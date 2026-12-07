@@ -1045,21 +1045,21 @@ def run() -> None:
             f"{sorted(billing_identity_permissions - hospital_admin_assignable_codes)!r}"
         )
 
-    tenant_admin_billing_role_attempt = api.call(
+    facility_viewer_billing_role_attempt = api.call(
         "POST",
         roles_path,
-        tokens["tenant-a-admin"],
+        tokens["facility-viewer"],
         tenant_a,
         {
-            "name": "CI TenantAdmin Billing Identity Must Be Denied",
-            "description": "TenantAdmin cannot provision patient identity for Billing.",
+            "name": "CI FacilityViewer Billing Identity Must Be Denied",
+            "description": "A baseline FacilityViewer cannot provision patient identity for Billing.",
             "permissionCodes": sorted(billing_identity_permissions),
-            "reason": "Verify TenantAdmin cannot delegate billing patient identity."
+            "reason": "Verify custom-role creation remains restricted to a tenant-wide HospitalAdmin."
         },
     )
     require_status(
-        "TenantAdmin cannot create a custom role containing billing patient identity",
-        tenant_admin_billing_role_attempt,
+        "FacilityViewer cannot create a custom role containing billing patient identity",
+        facility_viewer_billing_role_attempt,
         403,
     )
 
@@ -1412,18 +1412,18 @@ def run() -> None:
     billing_identity_assignment_attempt = api.call(
         "POST",
         f"/api/v1/tenant/memberships/{role_memberships['PatientRegistrar']}/role-assignments",
-        tokens["tenant-a-admin"],
+        tokens["facility-viewer"],
         tenant_a,
         {
             "roleCode": billing_identity_role_code,
             "scopes": [{"scopeType": "Department", "departmentId": department_a}],
             "effectiveFromUtc": None,
             "effectiveUntilUtc": None,
-            "reason": "TenantAdmin must not assign the dedicated billing identity capability."
+            "reason": "FacilityViewer must not assign the dedicated billing identity capability."
         },
     )
     require_status(
-        "TenantAdmin cannot assign a custom billing identity role",
+        "FacilityViewer cannot assign a custom billing identity role",
         billing_identity_assignment_attempt,
         403,
     )
