@@ -1023,8 +1023,54 @@ def run() -> None:
     assignable_codes = {
         item.get("code") for item in assignable_permissions if isinstance(item, dict)
     }
+
+    # Billing patient identity is deliberately non-delegable through the
+    # tenant role-administration API. This Local workflow proves the denial
+    # using real Keycloak actors; a separate SQL fixture below inserts the
+    # exact permission pair only into this isolated ephemeral CI database.
+    billing_identity_permissions = {
+        "billing.invoice.read",
+        "billing.patient.identity.read",
+    }
+    hospital_admin_billing_role_attempt = api.call(
+        "POST",
+        roles_path,
+        tokens["shared"],
+        tenant_a,
+        {
+            "name": "CI HospitalAdmin Billing Identity Must Be Denied",
+            "description": "Baseline HospitalAdmin cannot delegate the critical billing identity capability.",
+            "permissionCodes": sorted(billing_identity_permissions),
+            "reason": "Verify billing patient identity remains outside the custom-role grant path."
+        },
+    )
+    require_status(
+        "Baseline HospitalAdmin cannot create a custom role containing billing patient identity",
+        hospital_admin_billing_role_attempt,
+        403,
+    )
+
+    facility_viewer_billing_role_attempt = api.call(
+        "POST",
+        roles_path,
+        tokens["facility-viewer"],
+        tenant_a,
+        {
+            "name": "CI FacilityViewer Billing Identity Must Be Denied",
+            "description": "A baseline FacilityViewer cannot provision patient identity for Billing.",
+            "permissionCodes": sorted(billing_identity_permissions),
+            "reason": "Verify the critical billing identity capability is not tenant-delegable."
+        },
+    )
+    require_status(
+        "FacilityViewer cannot create a custom role containing billing patient identity",
+        facility_viewer_billing_role_attempt,
+        403,
+    )
+
     protected_and_gated = {
         "membership.role.assign.system",
+        "billing.patient.identity.read",
         "inpatient.read",
         "inpatient.admit",
         "inpatient.bed.assign",
@@ -1084,6 +1130,7 @@ def run() -> None:
             "prescription.manage",
             "prescription.sign",
             "prescription.cancel",
+            "billing.patient.identity.read",
             "inpatient.admission.request",
             "inpatient.admission.approve",
             *clinician_governance_permission_codes,
@@ -4216,6 +4263,236 @@ SELECT json_build_object(
     if invoice.get("status") != "Issued" or invoice.get("subtotal") != 500.0:
         raise AssertionError(f"Synthetic OPD invoice has an unexpected initial state: {invoice!r}")
 
+    patient_identity_path = (
+        f"/api/v1/hospitals/{hospital_a}/billing/invoices/{invoice_id}/patient-identity"
+    )
+    expect_api_status(
+        "HospitalAdmin baseline cannot read billing patient identity without the dedicated permission",
+        api,
+        "GET",
+        patient_identity_path,
+        tokens["shared"],
+        tenant_a,
+        403,
+    )
+    expect_api_status(
+        "TenantAdmin cannot read billing patient identity",
+        api,
+        "GET",
+        patient_identity_path,
+        tokens["tenant-a-admin"],
+        tenant_a,
+        403,
+    )
+    expect_api_status(
+        "PatientRegistrar baseline cannot read billing patient identity without invoice-read and dedicated identity grants",
+        api,
+        "GET",
+        patient_identity_path,
+        tokens["patient-registrar"],
+        tenant_a,
+        403,
+    )
+
+    # Configure the hospital's local MRN sequence and assign a synthetic MRN
+    # to the existing CI patient. Patient registration does not implicitly
+    # create identifiers; this uses the real HospitalAdmin MRN-policy API.
+    mrn_policy = require_status(
+        "HospitalAdmin configures the synthetic Hospital A MRN policy",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patient-identifier-policy",
+            tokens["shared"],
+            tenant_a,
+            {"prefix": f"CI{suffix.upper()}", "numberLength": 6},
+        ),
+        201,
+    )
+    if mrn_policy.get("hospitalId") != hospital_a:
+        raise AssertionError(f"The synthetic MRN policy was not bound to Hospital A: {mrn_policy!r}")
+
+    assigned_mrn = require_status(
+        "HospitalAdmin assigns a Hospital A local MRN to the synthetic billing patient",
+        api.call(
+            "POST",
+            f"/api/v1/hospitals/{hospital_a}/patients/{duplicate_patient_id}/identifiers/mrn",
+            tokens["shared"],
+            tenant_a,
+        ),
+        200,
+    )
+    if (
+        assigned_mrn.get("patientId") != duplicate_patient_id
+        or assigned_mrn.get("hospitalId") != hospital_a
+        or assigned_mrn.get("typeCode") != "MRN"
+        or not assigned_mrn.get("value")
+    ):
+        raise AssertionError(f"The synthetic patient did not receive a Hospital A MRN: {assigned_mrn!r}")
+
+    # Insert a minimal, synthetic authorization fixture directly into this
+    # disposable CI database. This is intentionally not a production API,
+    # role-delegation path or persisted production grant. The real Keycloak
+    # PatientRegistrar token is used for all following authorization checks.
+    role_code = f"ci-billing-id-{suffix.lower()}"
+    seed_sql = f"""
+WITH created_role AS (
+    INSERT INTO tenant_roles
+        ("Id", "TenantId", "Code", "Name", "Description", "IsSystem", "IsActive",
+         "PermissionsRevision", "CreatedAtUtc", "UpdatedAtUtc", "Version")
+    VALUES (
+        gen_random_uuid(), {_sql_literal(tenant_a)}::uuid, {_sql_literal(role_code)},
+        'CI Billing Identity Fixture',
+        'Synthetic-only Department-scoped fixture for real-Keycloak acceptance.',
+        FALSE, TRUE, 0, NOW(), NOW(), gen_random_uuid()
+    )
+    RETURNING "Id"
+),
+created_permissions AS (
+    INSERT INTO tenant_role_permissions
+        ("Id", "TenantId", "RoleId", "PermissionCode", "CreatedAtUtc", "UpdatedAtUtc", "Version")
+    SELECT gen_random_uuid(), {_sql_literal(tenant_a)}::uuid, created_role."Id",
+           permissions.permission_code, NOW(), NOW(), gen_random_uuid()
+    FROM created_role
+    CROSS JOIN (VALUES
+        ('billing.invoice.read'),
+        ('billing.patient.identity.read')
+    ) AS permissions(permission_code)
+    RETURNING "RoleId"
+),
+created_assignment AS (
+    INSERT INTO membership_role_assignments
+        ("Id", "TenantId", "MembershipId", "RoleId", "Status",
+         "EffectiveFromUtc", "EffectiveUntilUtc", "AssignedByIssuer", "AssignedBySubject",
+         "Reason", "CreatedAtUtc", "UpdatedAtUtc", "Version")
+    SELECT gen_random_uuid(), {_sql_literal(tenant_a)}::uuid,
+           {_sql_literal(role_memberships['PatientRegistrar'])}::uuid,
+           created_role."Id", 'Active', NOW() - INTERVAL '1 minute', NULL,
+           NULL, NULL,
+           'Synthetic-only Local CI fixture; not a production role grant.',
+           NOW(), NOW(), gen_random_uuid()
+    FROM created_role
+    WHERE (
+        SELECT COUNT(*) FROM created_permissions
+        WHERE "RoleId" = created_role."Id"
+    ) = 2
+    RETURNING "Id"
+)
+INSERT INTO membership_role_assignment_scopes
+    ("Id", "TenantId", "RoleAssignmentId", "ScopeType", "HospitalId", "DepartmentId",
+     "CreatedAtUtc", "UpdatedAtUtc", "Version")
+SELECT gen_random_uuid(), {_sql_literal(tenant_a)}::uuid, created_assignment."Id",
+       'Department', {_sql_literal(hospital_a)}::uuid, {_sql_literal(department_a)}::uuid,
+       NOW(), NOW(), gen_random_uuid()
+FROM created_assignment
+RETURNING "RoleAssignmentId";
+"""
+    seed_command = [
+        "docker", "compose",
+        "--project-name", "heapcare-fullstack-ci",
+        "--env-file", str(ENV_FILE),
+        "-f", str(LOCAL_ROOT / "docker-compose.yml"),
+        "-f", str(LOCAL_ROOT / "docker-compose.observability.yml"),
+        "exec", "-T", "postgres",
+        "psql", "-U", "compilecare", "-d", "compilecare",
+        "-v", "ON_ERROR_STOP=1", "-At", "-c", seed_sql,
+    ]
+    seed_result = subprocess.run(
+        seed_command, capture_output=True, text=True, check=False, timeout=30
+    )
+    if seed_result.returncode != 0:
+        safe_error = (seed_result.stderr or seed_result.stdout or "no database output")[-2000:]
+        raise RuntimeError(f"Could not seed the synthetic-only billing identity assignment: {safe_error}")
+    if not seed_result.stdout.strip():
+        raise RuntimeError("The synthetic billing identity role assignment fixture was not inserted.")
+
+    billing_patient_identity = require_status(
+        "PatientRegistrar reads minimum Name and selected-Hospital MRN from the invoice",
+        api.call("GET", patient_identity_path, tokens["patient-registrar"], tenant_a),
+        200,
+    )
+    if (
+        set(billing_patient_identity) != {"patientName", "medicalRecordNumber"}
+        or not billing_patient_identity.get("patientName")
+        or not billing_patient_identity.get("medicalRecordNumber")
+    ):
+        raise AssertionError(
+            "The Billing identity endpoint must return only PatientName and selected-Hospital MRN: "
+            f"{billing_patient_identity!r}"
+        )
+    billing_patient_name = billing_patient_identity["patientName"]
+    billing_patient_mrn = billing_patient_identity["medicalRecordNumber"]
+
+    billing_ledger_path = f"/api/v1/hospitals/{hospital_a}/billing/patient-ledger/search"
+    billing_ledger = require_status(
+        "PatientRegistrar searches the Department A ledger by exact local MRN",
+        api.call(
+            "POST",
+            billing_ledger_path,
+            tokens["patient-registrar"],
+            tenant_a,
+            {
+                "searchText": billing_patient_mrn,
+                "departmentId": department_a,
+                "page": 1,
+                "pageSize": 100,
+            },
+        ),
+        200,
+    )
+    billing_ledger_items = billing_ledger.get("items", [])
+    if (
+        billing_ledger.get("pageSize") != 25
+        or not any(
+            item.get("invoiceNumber") == invoice_number
+            and item.get("patientName") == billing_patient_name
+            and item.get("medicalRecordNumber") == billing_patient_mrn
+            for item in billing_ledger_items
+        )
+    ):
+        raise AssertionError(
+            "The bounded MRN ledger result did not include only the selected-Hospital invoice identity: "
+            f"{billing_ledger!r}"
+        )
+
+    ledger_peer_department_status, ledger_peer_department_body, _ = api.call(
+        "POST",
+        billing_ledger_path,
+        tokens["patient-registrar"],
+        tenant_a,
+        {
+            "searchText": billing_patient_mrn,
+            "departmentId": department_a_sibling,
+            "page": 1,
+            "pageSize": 25,
+        },
+    )
+    if ledger_peer_department_status != 404:
+        raise AssertionError(
+            "Department A billing identity assignment must not search the peer Department; "
+            f"received HTTP {ledger_peer_department_status}."
+        )
+    if billing_patient_mrn in json.dumps(ledger_peer_department_body):
+        raise AssertionError("A peer-Department ledger denial disclosed the patient's MRN.")
+
+    ledger_peer_hospital_status, ledger_peer_hospital_body, _ = api.call(
+        "POST",
+        f"/api/v1/hospitals/{hospital_b}/billing/patient-ledger/search",
+        tokens["patient-registrar"],
+        tenant_a,
+        {
+            "searchText": billing_patient_mrn,
+            "page": 1,
+            "pageSize": 25,
+        },
+    )
+    if ledger_peer_hospital_status != 404:
+        raise AssertionError(
+            "Department-scoped billing identity assignment must not search a peer Hospital; "
+            f"received HTTP {ledger_peer_hospital_status}."
+        )
+    if billing_patient_mrn in json.dumps(ledger_peer_hospital_body):
+        raise AssertionError("A peer-Hospital ledger denial disclosed the patient's MRN.")
+
     invoice_for_visit = require_status(
         "PatientRegistrar can resume the existing visit invoice",
         api.call(
@@ -5363,6 +5640,8 @@ SELECT json_build_object(
                 "patientFamilyName": duplicate_family_name,
                 "billingInvoiceNumber": invoice_number,
                 "billingReceiptNumber": receipt_number,
+                "billingPatientName": billing_patient_name,
+                "billingPatientMrn": billing_patient_mrn,
                 "appointmentDateLocal": appointment_date,
                 "appointmentSessionId": appointment_session_id,
                 "appointmentSlotStartsAtUtc": appointment_slot_starts_at_utc,
@@ -5442,6 +5721,8 @@ SELECT json_build_object(
         "patientFamilyName",
         "billingInvoiceNumber",
         "billingReceiptNumber",
+        "billingPatientName",
+        "billingPatientMrn",
         "appointmentDateLocal",
         "appointmentSessionId",
         "appointmentSlotStartsAtUtc",
@@ -5490,7 +5771,7 @@ SELECT json_build_object(
     if "ipd-coordinator" not in configured_browser_roles:
         raise AssertionError("The ephemeral browser manifest is missing the separate Hospital admission coordinator.")
 
-    print("Prepared all persisted-role OIDC identities, a synthetic in-progress OPD visit, and a settled billing invoice/receipt for real browser acceptance.")
+    print("Prepared persisted-role OIDC identities, synthetic OPD visits/invoices, and the explicitly scoped billing patient identity + ledger real-browser fixture.")
 
     print("Verified real Keycloak-issued tokens against HeapCare.Api issuer/audience validation.")
     print("Verified real Keycloak-issued identities for all five persisted tenant roles and server-derived role permissions.")
