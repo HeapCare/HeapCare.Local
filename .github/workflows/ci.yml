@@ -433,20 +433,21 @@ jobs:
           set -Eeuo pipefail
           api_sha="$(git -C HeapCare.Api rev-parse HEAD)"
           web_sha="$(git -C HeapCare.Web rev-parse HEAD)"
-          test "$api_sha" = "3f873e08e7e00280e05e74c1a8c66c3a09e9d652"
+          test "$api_sha" = "7eb6bd8e7e00eca17c000828c43703d51e04252e"
           test "$web_sha" = "2adbadbb7d7ee588b165b552771177a941d52434"
           grep -Fq 'billing.patient.identity.read' HeapCare.Api/src/HeapCare.Application/Billing/BillingContracts.cs
           grep -Fq 'BillingPermissions.PatientIdentityRead' HeapCare.Api/src/HeapCare.Infrastructure/Billing/BillingService.cs
           grep -Fq 'BillingPatientIdentityRead' HeapCare.Api/src/HeapCare.Api/Endpoints/BillingEndpoints.cs
-          grep -Fq 'BillingPermissions.PatientIdentityRead' HeapCare.Api/src/HeapCare.Infrastructure/Memberships/TenantRoleAdministrationService.cs
-          grep -Fq 'BillingPermissions.PatientIdentityRead' HeapCare.Api/src/HeapCare.Infrastructure/Memberships/TenantMembershipAdministrationService.cs
+           grep -Fq 'HospitalAdmin_CannotCreateBillingIdentityRoleWithoutExplicitBillingIdentityGrant' HeapCare.Api/tests/HeapCare.IntegrationTests/TenantRoleAdministrationApiTests.cs
+           grep -Fq 'PatientLedgerAndInvoiceIdentity_DenyTenantWideScopeEvenWhenBothPermissionsAreAssigned' HeapCare.Api/tests/HeapCare.IntegrationTests/BillingInvoicePatientIdentityApiTests.cs
+           grep -Fq 'Synthetic-only Local CI fixture; not a production role grant.' HeapCare.Local/local/scripts/verify-authenticated-tenancy.py
           grep -Fq 'SearchPatientLedgerAsync' HeapCare.Api/src/HeapCare.Infrastructure/Billing/BillingService.cs
           grep -Fq 'PatientLedgerSearch_ReturnsOnlySelectedHospitalIdentityAndBoundedInvoiceRows' HeapCare.Api/tests/HeapCare.IntegrationTests/BillingInvoicePatientIdentityApiTests.cs
           grep -Fq 'billing.patient.identity.read' HeapCare.Web/src/features/billing/BillingWorkspace.tsx
           grep -Fq 'patient-ledger/search' HeapCare.Web/src/api/heapcare.ts
           grep -Fq 'PatientRegistrar reads minimum Name and selected-Hospital MRN from the invoice' HeapCare.Local/local/scripts/verify-authenticated-tenancy.py
           grep -Fq 'Patient billing ledger results' HeapCare.Web/e2e-real/real-keycloak-pkce.spec.ts
-          echo "Pinned API/Web SHAs contain the dedicated billing identity permission, controlled custom-role provisioning, Department-scoped ledger endpoint, and real-Keycloak/browser acceptance contracts."
+          echo "Pinned API/Web SHAs contain the dedicated billing identity permission, non-delegable grant boundary, Department-scoped ledger endpoint, and real-Keycloak/browser acceptance contracts."
           echo "API commit: $api_sha"
           echo "Web commit: $web_sha"
 
