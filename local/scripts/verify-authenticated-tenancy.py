@@ -642,6 +642,143 @@ $heapcare_ci$;
         raise RuntimeError("The synthetic clinician fixture did not return one valid staff profile ID.") from error
 
 
+def seed_ci_system_role_fixture_for_acceptance(
+    tenant_id: str,
+    membership_id: str,
+    role_code: str,
+    scope_type: str = "Tenant",
+    hospital_id: str | None = None,
+    department_id: str | None = None,
+) -> None:
+    """Create a synthetic-only legacy role fixture in the disposable CI database.
+
+    The production TenantAdmin API cannot create tenant-wide HospitalAdmin or
+    ClinicalUser memberships. Older acceptance journeys still need an explicit
+    legacy HospitalAdmin and isolated clinician identities, so convert only
+    test-created FacilityViewer memberships inside this ephemeral database.
+    This helper must never run against a shared or production database.
+    """
+    if role_code not in {"HospitalAdmin", "ClinicalUser"}:
+        raise ValueError(f"Unsupported synthetic system-role fixture: {role_code!r}")
+    if scope_type not in {"Tenant", "Hospital", "Department"}:
+        raise ValueError(f"Unsupported synthetic scope type: {scope_type!r}")
+    if scope_type == "Tenant" and (hospital_id or department_id):
+        raise ValueError("Tenant scope cannot include hospital or department IDs.")
+    if scope_type == "Hospital" and (not hospital_id or department_id):
+        raise ValueError("Hospital scope requires only a hospital ID.")
+    if scope_type == "Department" and (not hospital_id or not department_id):
+        raise ValueError("Department scope requires both hospital and department IDs.")
+
+    tenant_id = str(uuid.UUID(tenant_id))
+    membership_id = str(uuid.UUID(membership_id))
+    if hospital_id:
+        hospital_id = str(uuid.UUID(hospital_id))
+    if department_id:
+        department_id = str(uuid.UUID(department_id))
+
+    tenant_sql = _sql_literal(tenant_id)
+    membership_sql = _sql_literal(membership_id)
+    role_sql = _sql_literal(role_code)
+    scope_sql = _sql_literal(scope_type)
+    hospital_sql = f"{_sql_literal(hospital_id)}::uuid" if hospital_id else "NULL"
+    department_sql = f"{_sql_literal(department_id)}::uuid" if department_id else "NULL"
+    reason_sql = _sql_literal("Synthetic-only Local CI fixture; not a production role grant.")
+    sql = f"""
+DO $heapcare_ci$
+DECLARE
+    v_role_id uuid;
+    v_assignment_id uuid;
+    v_row_count integer;
+    v_assignment_count integer;
+BEGIN
+    SELECT "Id"
+      INTO v_role_id
+      FROM tenant_roles
+     WHERE "TenantId" = {tenant_sql}::uuid
+       AND "Code" = {role_sql};
+
+    IF v_role_id IS NULL THEN
+        RAISE EXCEPTION 'Synthetic role % is missing from the isolated tenant', {role_sql};
+    END IF;
+
+    UPDATE tenant_memberships
+       SET "Role" = {role_sql},
+           "UpdatedAtUtc" = NOW(),
+           "Version" = gen_random_uuid()
+     WHERE "TenantId" = {tenant_sql}::uuid
+       AND "Id" = {membership_sql}::uuid;
+    GET DIAGNOSTICS v_row_count = ROW_COUNT;
+    IF v_row_count <> 1 THEN
+        RAISE EXCEPTION 'Expected exactly one synthetic membership update; got %', v_row_count;
+    END IF;
+
+    SELECT COUNT(*)
+      INTO v_assignment_count
+      FROM membership_role_assignments
+     WHERE "TenantId" = {tenant_sql}::uuid
+       AND "MembershipId" = {membership_sql}::uuid
+       AND "Status" = 'Active';
+    IF v_assignment_count <> 1 THEN
+        RAISE EXCEPTION 'Expected exactly one active synthetic role assignment; got %', v_assignment_count;
+    END IF;
+
+    SELECT "Id"
+      INTO v_assignment_id
+      FROM membership_role_assignments
+     WHERE "TenantId" = {tenant_sql}::uuid
+       AND "MembershipId" = {membership_sql}::uuid
+       AND "Status" = 'Active';
+
+    UPDATE membership_role_assignments
+       SET "RoleId" = v_role_id,
+           "Reason" = {reason_sql},
+           "UpdatedAtUtc" = NOW(),
+           "Version" = gen_random_uuid()
+     WHERE "TenantId" = {tenant_sql}::uuid
+       AND "Id" = v_assignment_id;
+
+    DELETE FROM tenant_membership_scopes
+     WHERE "TenantId" = {tenant_sql}::uuid
+       AND "MembershipId" = {membership_sql}::uuid;
+    INSERT INTO tenant_membership_scopes (
+        "Id", "TenantId", "MembershipId", "ScopeType", "HospitalId", "DepartmentId",
+        "CreatedAtUtc", "UpdatedAtUtc", "Version"
+    )
+    VALUES (
+        gen_random_uuid(), {tenant_sql}::uuid, {membership_sql}::uuid,
+        {scope_sql}, {hospital_sql}, {department_sql}, NOW(), NOW(), gen_random_uuid()
+    );
+
+    DELETE FROM membership_role_assignment_scopes
+     WHERE "TenantId" = {tenant_sql}::uuid
+       AND "RoleAssignmentId" = v_assignment_id;
+    INSERT INTO membership_role_assignment_scopes (
+        "Id", "TenantId", "RoleAssignmentId", "ScopeType", "HospitalId", "DepartmentId",
+        "CreatedAtUtc", "UpdatedAtUtc", "Version"
+    )
+    VALUES (
+        gen_random_uuid(), {tenant_sql}::uuid, v_assignment_id,
+        {scope_sql}, {hospital_sql}, {department_sql}, NOW(), NOW(), gen_random_uuid()
+    );
+END
+$heapcare_ci$;
+"""
+    command = [
+        "docker", "compose",
+        "--project-name", "heapcare-fullstack-ci",
+        "--env-file", str(ENV_FILE),
+        "-f", str(LOCAL_ROOT / "docker-compose.yml"),
+        "-f", str(LOCAL_ROOT / "docker-compose.observability.yml"),
+        "exec", "-T", "postgres",
+        "psql", "-U", "compilecare", "-d", "compilecare",
+        "-v", "ON_ERROR_STOP=1",
+        "-c", sql,
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+    if result.returncode != 0:
+        safe_error = (result.stderr or result.stdout or "no database output")[-2000:]
+        raise RuntimeError(f"Could not create the synthetic-only {role_code} fixture: {safe_error}")
+
 
 def run() -> None:
     if os.environ.get("HEAPCARE_CI_ACCEPTANCE") != "1":
@@ -677,7 +814,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-reviewer")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-reviewer", "tenant-admin-hospital-admin", "tenant-admin-negative-broad-hospital-admin", "tenant-admin-negative-clinical-user", "tenant-admin-negative-tenant-admin")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -828,6 +965,31 @@ def run() -> None:
     provision_initial_admin(api, tokens["platform"], tenant_b, issuer, subjects["tenant-b-admin"])
     set_tenant_active(api, tokens["platform"], tenant_a)
     set_tenant_active(api, tokens["platform"], tenant_b)
+
+    tenant_admin_contexts = require_status(
+        "Read the initial TenantAdmin's persisted tenant context",
+        api.call("GET", "/api/v1/me/tenant-contexts?page=1&pageSize=50", tokens["tenant-a-admin"]),
+        200,
+    )
+    tenant_admin_context = next(
+        (item for item in tenant_admin_contexts.get("items", []) if item.get("tenantId") == tenant_a),
+        None,
+    )
+    expected_tenant_admin_permissions = {
+        "facility.read",
+        "facility.write",
+        "membership.manage",
+        "membership.role.assign.nonclinical-system",
+    }
+    if (
+        tenant_admin_context is None
+        or tenant_admin_context.get("role") != "TenantAdmin"
+        or set(tenant_admin_context.get("permissions", [])) != expected_tenant_admin_permissions
+    ):
+        raise AssertionError(
+            "The initial TenantAdmin must receive only the approved non-clinical tenant-wide grants: "
+            f"{tenant_admin_context!r}"
+        )
 
     # Provider account state must not silently rewrite an existing tenant
     # membership or its independently scoped role assignments.
@@ -985,8 +1147,9 @@ def run() -> None:
 
     # The same external user has different persisted roles in two tenants.
     membership_a = create_membership(
-        api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["shared"], "HospitalAdmin"
+        api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["shared"], "FacilityViewer"
     )
+    seed_ci_system_role_fixture_for_acceptance(tenant_a, membership_a, "HospitalAdmin", "Tenant")
     membership_b = create_membership(
         api, tokens["tenant-b-admin"], tenant_b, issuer, subjects["shared"], "FacilityViewer"
     )
@@ -1005,23 +1168,70 @@ def run() -> None:
             api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["patient-registrar"], "PatientRegistrar"
         ),
         "ClinicalUser": create_membership(
-            api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["clinical-user"], "ClinicalUser"
+            api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["clinical-user"], "FacilityViewer"
         ),
         "ClinicalUserUnverified": create_membership(
-            api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["clinical-unverified"], "ClinicalUser"
+            api, tokens["tenant-a-admin"], tenant_a, issuer, subjects["clinical-unverified"], "FacilityViewer"
         ),
     }
 
     # Exercise persisted custom-role administration using real Keycloak identities
     # and the isolated CI tenant. These are synthetic-only API acceptance checks.
     roles_path = "/api/v1/tenant/roles"
-    assignable_permissions = require_status(
-        "List permissions delegable by tenant administrator",
+    tenant_admin_assignable_permissions = require_status(
+        "List permissions delegable by TenantAdmin",
         api.call("GET", f"{roles_path}/permissions", tokens["tenant-a-admin"], tenant_a),
         200,
     )
+    tenant_admin_assignable_codes = {
+        item.get("code") for item in tenant_admin_assignable_permissions if isinstance(item, dict)
+    }
+    tenant_admin_forbidden_grants = {
+        "facility.delete",
+        "patient.read",
+        "patient.register",
+        "patient.identity.read",
+        "billing.invoice.read",
+        "billing.invoice.manage",
+        "billing.payment.manage",
+        "billing.patient.identity.read",
+        "staff.read",
+        "staff.manage",
+        "appointment.read",
+        "appointment.manage",
+        "queue.read",
+        "queue.manage",
+        "encounter.read",
+        "encounter.manage",
+        "encounter.sign",
+        "encounter.amend",
+        "medication.catalogue.read",
+        "medication.catalogue.manage",
+        "prescription.read",
+        "prescription.manage",
+        "prescription.sign",
+        "prescription.cancel",
+        "inpatient.admission.request",
+        "inpatient.admission.approve",
+        "inpatient.read",
+        "inpatient.admit",
+        "inpatient.bed.assign",
+        "inpatient.bed.transfer",
+    }
+    unexpected_tenant_admin_grants = tenant_admin_assignable_codes & tenant_admin_forbidden_grants
+    if unexpected_tenant_admin_grants:
+        raise AssertionError(
+            "TenantAdmin's assignable permission catalogue exposed protected patient, billing, staff, "
+            f"clinical or IPD grants: {sorted(unexpected_tenant_admin_grants)!r}"
+        )
+
+    hospital_admin_assignable_permissions = require_status(
+        "List permissions delegable by the isolated legacy HospitalAdmin",
+        api.call("GET", f"{roles_path}/permissions", tokens["shared"], tenant_a),
+        200,
+    )
     assignable_codes = {
-        item.get("code") for item in assignable_permissions if isinstance(item, dict)
+        item.get("code") for item in hospital_admin_assignable_permissions if isinstance(item, dict)
     }
 
     # Billing patient identity is deliberately non-delegable through the
@@ -1112,12 +1322,13 @@ def run() -> None:
         "FacilityManager",
         "FacilityViewer",
         "PatientRegistrar",
-        "ClinicalUser",
     }
     if not expected_system_roles.issubset(baseline_codes):
         raise AssertionError(
             f"The persisted tenant role catalogue is missing system roles: {expected_system_roles - baseline_codes!r}"
         )
+    if {"ClinicalUser", "TenantAdmin"} & baseline_codes:
+        raise AssertionError("TenantAdmin must not be offered ClinicalUser or TenantAdmin for delegation.")
 
     for baseline_role in baseline_roles:
         if baseline_role.get("isSystem") is not True:
@@ -1222,7 +1433,7 @@ def run() -> None:
         api.call(
             "PUT",
             f"{roles_path}/{custom_role_id}",
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "name": "CI Identity Reader Custom",
@@ -1392,6 +1603,91 @@ def run() -> None:
         "CI Department A Sibling", f"DAS-{suffix.upper()}"
     )
 
+    tenant_admin_hospital_admin = require_status(
+        "TenantAdmin delegates a HospitalAdmin to exactly one Hospital",
+        api.call(
+            "POST",
+            "/api/v1/tenant/memberships",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "issuer": issuer,
+                "subject": subjects["tenant-admin-hospital-admin"],
+                "role": "HospitalAdmin",
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+            },
+        ),
+        201,
+    )
+    if (
+        tenant_admin_hospital_admin.get("role") != "HospitalAdmin"
+        or tenant_admin_hospital_admin.get("scopes") != [
+            {"scopeType": "Hospital", "hospitalId": hospital_a, "departmentId": None}
+        ]
+    ):
+        raise AssertionError(
+            "TenantAdmin-created HospitalAdmin must be limited to one Hospital: "
+            f"{tenant_admin_hospital_admin!r}"
+        )
+
+    expect_api_status(
+        "TenantAdmin cannot delegate a tenant-wide HospitalAdmin",
+        api,
+        "POST",
+        "/api/v1/tenant/memberships",
+        tokens["tenant-a-admin"],
+        tenant_a,
+        403,
+        {
+            "issuer": issuer,
+            "subject": subjects["tenant-admin-negative-broad-hospital-admin"],
+            "role": "HospitalAdmin",
+            "scopes": [{"scopeType": "Tenant"}],
+        },
+    )
+    expect_api_status(
+        "TenantAdmin cannot delegate ClinicalUser",
+        api,
+        "POST",
+        "/api/v1/tenant/memberships",
+        tokens["tenant-a-admin"],
+        tenant_a,
+        403,
+        {
+            "issuer": issuer,
+            "subject": subjects["tenant-admin-negative-clinical-user"],
+            "role": "ClinicalUser",
+            "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+        },
+    )
+    expect_api_status(
+        "TenantAdmin cannot delegate another TenantAdmin",
+        api,
+        "POST",
+        "/api/v1/tenant/memberships",
+        tokens["tenant-a-admin"],
+        tenant_a,
+        403,
+        {
+            "issuer": issuer,
+            "subject": subjects["tenant-admin-negative-tenant-admin"],
+            "role": "TenantAdmin",
+            "scopes": [{"scopeType": "Tenant"}],
+        },
+    )
+
+    # Convert the two ClinicalUser identities only inside this isolated CI
+    # database. New production memberships still require separately approved
+    # clinical role authority; TenantAdmin cannot create either membership.
+    seed_ci_system_role_fixture_for_acceptance(
+        tenant_a, role_memberships["ClinicalUser"], "ClinicalUser",
+        "Department", hospital_a, department_a
+    )
+    seed_ci_system_role_fixture_for_acceptance(
+        tenant_a, role_memberships["ClinicalUserUnverified"], "ClinicalUser",
+        "Department", hospital_a, department_a
+    )
+
     # Catalogue/prescription custom roles can only be scoped after the tenant's
     # Hospital and Department resources exist. Baseline system-role grants were
     # checked above; these assignments are separate and synthetic.
@@ -1417,7 +1713,7 @@ def run() -> None:
         api.call(
             "POST",
             roles_path,
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "name": "CI Medication Catalogue Manager",
@@ -1436,7 +1732,7 @@ def run() -> None:
         api.call(
             "POST",
             roles_path,
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "name": "CI OPD Prescription Prescriber",
@@ -1466,7 +1762,7 @@ def run() -> None:
         api.call(
             "POST",
             f"/api/v1/tenant/memberships/{role_memberships['FacilityManager']}/role-assignments",
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "roleCode": catalogue_manager_code,
@@ -1483,7 +1779,7 @@ def run() -> None:
         api.call(
             "POST",
             f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments",
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "roleCode": prescription_role_code,
@@ -1500,7 +1796,7 @@ def run() -> None:
         api.call(
             "POST",
             f"/api/v1/tenant/memberships/{role_memberships['ClinicalUserUnverified']}/role-assignments",
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "roleCode": prescription_role_code,
@@ -1534,7 +1830,7 @@ def run() -> None:
         api.call(
             "POST",
             roles_path,
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "name": "CI Provider Appointment Reader",
@@ -1556,7 +1852,7 @@ def run() -> None:
         api.call(
             "POST",
             f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments",
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "roleCode": provider_appointment_role_code,
@@ -1593,7 +1889,7 @@ def run() -> None:
         api.call(
             "POST",
             roles_path,
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "name": "CI IPD Admission Requester",
@@ -1609,7 +1905,7 @@ def run() -> None:
         api.call(
             "POST",
             roles_path,
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "name": "CI IPD Admission Coordinator",
@@ -1630,7 +1926,7 @@ def run() -> None:
         api.call(
             "POST",
             f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments",
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "roleCode": ipd_request_role_code,
@@ -1663,7 +1959,7 @@ def run() -> None:
         api.call(
             "POST",
             f"/api/v1/tenant/memberships/{ipd_coordinator_membership['id']}/role-assignments",
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "roleCode": ipd_approval_role_code,
@@ -1779,6 +2075,7 @@ def run() -> None:
         }, "review clinical privilege"),
     ]
     real_oidc_clinician_actors = {
+        "TenantAdmin": tokens["tenant-a-admin"],
         "HospitalAdmin": tokens["shared"],
         "FacilityManager": tokens["facility-manager"],
         "FacilityViewer": tokens["facility-viewer"],
@@ -1822,7 +2119,7 @@ def run() -> None:
         api.call(
             "POST",
             roles_path,
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
             {
                 "name": "CI Clinician Governance Reviewer",
@@ -1861,7 +2158,7 @@ def run() -> None:
             api.call(
                 "POST",
                 f"/api/v1/tenant/memberships/{membership_id}/role-assignments",
-                tokens["tenant-a-admin"],
+                tokens["shared"],
                 tenant_a,
                 {
                     "roleCode": clinician_governance_role_code,
@@ -2473,7 +2770,7 @@ def run() -> None:
             tokens["tenant-a-admin"],
             tenant_a,
             {
-                "roleCode": "ClinicalUser",
+                "roleCode": "FacilityManager",
                 "scopes": [{"scopeType": "Department", "departmentId": department_a}],
                 "effectiveFromUtc": (now - timedelta(hours=2)).isoformat(),
                 "effectiveUntilUtc": (now - timedelta(hours=1)).isoformat(),
@@ -2630,6 +2927,7 @@ def run() -> None:
     # Keycloak server. The API must derive the exact expected grants from the
     # persisted membership; token claims are not an authorization source.
     expected_role_permissions = {
+        "TenantAdmin": {"facility.read", "facility.write", "membership.manage", "membership.role.assign.nonclinical-system"},
         "HospitalAdmin": {"facility.read", "facility.write", "facility.delete", "patient.read", "patient.register", "appointment.manage", "audit.read"},
         "FacilityManager": {"facility.read", "facility.write"},
         "FacilityViewer": {"facility.read"},
@@ -2637,6 +2935,7 @@ def run() -> None:
         "ClinicalUser": {"facility.read", "patient.identity.read", "queue.read", "encounter.read", "encounter.manage", "encounter.sign", "encounter.amend"},
     }
     role_tokens = {
+        "TenantAdmin": tokens["tenant-a-admin"],
         "HospitalAdmin": tokens["shared"],
         "FacilityViewer": tokens["facility-viewer"],
         "FacilityManager": tokens["facility-manager"],
@@ -2645,7 +2944,7 @@ def run() -> None:
     }
 
     # IPD permissions are intentionally not granted to any current tenant role
-    # until the hospital-approved six-role matrix is accepted. Verify all five
+    # until the hospital-approved six-role matrix is accepted. Verify all six
     # persisted tenant roles and the PlatformOperator identity using real
     # Keycloak-issued tokens. The platform identity also has a separately
     # provisioned FacilityViewer membership in Tenant A; this grants no IPD or
@@ -2740,6 +3039,11 @@ def run() -> None:
         "PatientRegistrar can search patient records", api, "GET",
         f"/api/v1/hospitals/{hospital_a}/patients?page=1&pageSize=25",
         tokens["patient-registrar"], tenant_a, 200
+    )
+    expect_api_status(
+        "TenantAdmin cannot search patient records", api, "GET",
+        f"/api/v1/hospitals/{hospital_a}/patients?page=1&pageSize=25",
+        tokens["tenant-a-admin"], tenant_a, 403
     )
     expect_api_status(
         "ClinicalUser cannot search patient records", api, "GET",
