@@ -436,7 +436,7 @@ jobs:
           test "$api_sha" = "3249b23f88c3c913d5d479e1ce33b6cf9d5eb122"
           test "$web_sha" = "9e6c750887347b127c67e0ebceae7d7ca6cb9c14"
           grep -Fq 'TenantAdmin_DelegatesOnlyAllowlistedNonClinicalRolesAndScopesHospitalAdminToOneHospital' HeapCare.Api/tests/HeapCare.IntegrationTests/TenantRoleAdministrationApiTests.cs
-          grep -Fq 'membership.role.assign.nonclinical-system' HeapCare.Api/src/HeapCare.Application/Tenancy/TenantPermissionCatalog.cs
+          grep -Fq 'TenantPermissions.MembershipRoleAssignNonClinicalSystem' HeapCare.Api/src/HeapCare.Application/Tenancy/TenantPermissionCatalog.cs
           grep -Fq 'seed_ci_system_role_fixture_for_acceptance' HeapCare.Local/local/scripts/verify-authenticated-tenancy.py
           grep -Fq 'TenantAdmin delegates a HospitalAdmin to exactly one Hospital' HeapCare.Local/local/scripts/verify-authenticated-tenancy.py
           grep -Fq 'TenantAdmin cannot delegate ClinicalUser' HeapCare.Local/local/scripts/verify-authenticated-tenancy.py
