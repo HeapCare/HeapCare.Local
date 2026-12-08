@@ -1664,6 +1664,10 @@ def run() -> None:
         api, tokens["tenant-b-admin"], tenant_b, "CI Hospital B", f"B-{suffix.upper()}"
     )
 
+    assert_hospital_operating_facility_mapping(tenant_a, hospital_a)
+    assert_hospital_operating_facility_mapping(tenant_b, hospital_b)
+    print("Verified Hospital A and B each own one tenant-scoped Hospital CareFacility and one primary physical Hospital site.")
+
     department_a = create_department(
         api, tokens["shared"], tenant_a, hospital_a,
         "CI Department A", f"DA-{suffix.upper()}"
