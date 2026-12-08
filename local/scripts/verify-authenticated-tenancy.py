@@ -2158,31 +2158,46 @@ def run() -> None:
         subjects["clinician-reviewer"],
         "FacilityViewer",
     )
-    for membership_id, identity_name in (
-        (membership_a, "shared"),
-        (clinician_reviewer_membership_id, "clinician-reviewer"),
+    # Keep the API's self-assignment protection explicit: the legacy HospitalAdmin
+    # must not grant a custom role to its own membership. A separate reviewer
+    # identity is assigned below by that administrator.
+    expect_api_status(
+        "HospitalAdmin cannot assign a custom role to its own membership",
+        api,
+        "POST",
+        f"/api/v1/tenant/memberships/{membership_a}/role-assignments",
+        tokens["shared"],
+        tenant_a,
+        409,
+        {
+            "roleCode": clinician_governance_role_code,
+            "scopes": [{"scopeType": "Tenant"}],
+            "effectiveFromUtc": None,
+            "effectiveUntilUtc": None,
+            "reason": "Synthetic CI self-assignment must remain prohibited.",
+        },
+    )
+    assignment = require_status(
+        "Assign clinician governance custom role to independent clinician reviewer",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{clinician_reviewer_membership_id}/role-assignments",
+            tokens["shared"],
+            tenant_a,
+            {
+                "roleCode": clinician_governance_role_code,
+                "scopes": [{"scopeType": "Tenant"}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Synthetic CI independent reviewer assignment.",
+            },
+        ),
+        201,
+    )
+    if assignment.get("status") != "Active" or not any(
+        scope.get("scopeType") == "Tenant" for scope in assignment.get("scopes", [])
     ):
-        assignment = require_status(
-            f"Assign clinician governance custom role to independent {identity_name} reviewer",
-            api.call(
-                "POST",
-                f"/api/v1/tenant/memberships/{membership_id}/role-assignments",
-                tokens["shared"],
-                tenant_a,
-                {
-                    "roleCode": clinician_governance_role_code,
-                    "scopes": [{"scopeType": "Tenant"}],
-                    "effectiveFromUtc": None,
-                    "effectiveUntilUtc": None,
-                    "reason": "Synthetic CI dual-control clinician governance reviewer assignment.",
-                },
-            ),
-            201,
-        )
-        if assignment.get("status") != "Active" or not any(
-            scope.get("scopeType") == "Tenant" for scope in assignment.get("scopes", [])
-        ):
-            raise AssertionError(f"Clinician governance reviewer assignment was not active tenant-wide: {assignment!r}")
+        raise AssertionError(f"Clinician governance reviewer assignment was not active tenant-wide: {assignment!r}")
 
     # The unverified clinical-user membership is intentionally not linked to any staff
     # profile by the earlier seed. Resolve its opaque global identity key through the
