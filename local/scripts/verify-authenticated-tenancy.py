@@ -437,6 +437,67 @@ def create_hospital(api: Api, token: str, tenant_id: str, name: str, code: str) 
     return body["id"]
 
 
+def assert_hospital_operating_facility_mapping(tenant_id: str, hospital_id: str) -> None:
+    """Assert a Hospital has exactly one same-tenant operating owner and primary physical site."""
+    tenant_sql = str(uuid.UUID(tenant_id))
+    hospital_sql = str(uuid.UUID(hospital_id))
+    sql = f"""
+DO $care_facility_acceptance$
+DECLARE
+    v_care_facilities integer;
+    v_primary_mappings integer;
+BEGIN
+    SELECT COUNT(*)
+      INTO v_care_facilities
+      FROM care_facilities AS cf
+     WHERE cf."TenantId" = '{tenant_sql}'::uuid
+       AND cf."LegacyHospitalId" = '{hospital_sql}'::uuid
+       AND cf."Kind" = 'Hospital'
+       AND cf."IsActive" IS TRUE;
+
+    IF v_care_facilities <> 1 THEN
+        RAISE EXCEPTION 'Expected exactly one Hospital-kind CareFacility for the selected Hospital.';
+    END IF;
+
+    SELECT COUNT(*)
+      INTO v_primary_mappings
+      FROM care_facilities AS cf
+      JOIN care_facility_sites AS cfs
+        ON cfs."TenantId" = cf."TenantId"
+       AND cfs."CareFacilityId" = cf."Id"
+       AND cfs."IsPrimary" IS TRUE
+      JOIN facility_sites AS fs
+        ON fs."TenantId" = cfs."TenantId"
+       AND fs."Id" = cfs."FacilitySiteId"
+     WHERE cf."TenantId" = '{tenant_sql}'::uuid
+       AND cf."LegacyHospitalId" = '{hospital_sql}'::uuid
+       AND cfs."FacilitySiteId" = '{hospital_sql}'::uuid
+       AND fs."SiteKind" = 'Hospital'
+       AND fs."IsActive" IS TRUE;
+
+    IF v_primary_mappings <> 1 THEN
+        RAISE EXCEPTION 'Expected exactly one same-tenant primary Hospital FacilitySite mapping.';
+    END IF;
+END
+$care_facility_acceptance$;
+"""
+    command = [
+        "docker", "compose",
+        "--project-name", "heapcare-fullstack-ci",
+        "--env-file", str(ENV_FILE),
+        "-f", str(LOCAL_ROOT / "docker-compose.yml"),
+        "-f", str(LOCAL_ROOT / "docker-compose.observability.yml"),
+        "exec", "-T", "postgres",
+        "psql", "-U", "compilecare", "-d", "compilecare",
+        "-v", "ON_ERROR_STOP=1",
+        "-c", sql,
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+    if result.returncode != 0:
+        safe_error = (result.stderr or result.stdout or "no database output")[-2000:]
+        raise RuntimeError(f"Hospital-to-CareFacility compatibility acceptance failed: {safe_error}")
+
+
 def create_department(api: Api, token: str, tenant_id: str, hospital_id: str, name: str, code: str) -> str:
     body = require_status(
         f"Create department {code}",
