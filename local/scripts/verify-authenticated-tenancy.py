@@ -1515,12 +1515,21 @@ def run() -> None:
         ),
         200,
     )
+    expect_api_status(
+        "TenantAdmin cannot reactivate membership after a custom role gains patient identity access",
+        api,
+        "POST",
+        f"/api/v1/tenant/memberships/{custom_membership_id}/reactivate",
+        tokens["tenant-a-admin"],
+        tenant_a,
+        403,
+    )
     require_status(
-        "Reactivate custom-role membership after role restoration",
+        "HospitalAdmin reactivates membership after role restoration within its delegated authority",
         api.call(
             "POST",
             f"/api/v1/tenant/memberships/{custom_membership_id}/reactivate",
-            tokens["tenant-a-admin"],
+            tokens["shared"],
             tenant_a,
         ),
         200,
