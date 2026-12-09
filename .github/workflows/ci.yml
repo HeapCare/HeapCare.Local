@@ -492,7 +492,7 @@ jobs:
           guide="HeapCare.Web/src/features/clinical/ClinicalJourneyGuide.tsx"
           tests="HeapCare.Web/src/features/clinical/ClinicalJourneyGuide.test.tsx"
           grep -Fq 'aria-busy={queueLoading}' "$guide"
-          grep -Fq 'expose worklist loading busy state' "$tests"
+          grep -Fq 'announces loading and empty queue states' "$tests"
           grep -Fq 'aria-busy", "true"' "$tests"
           grep -Fq 'aria-busy", "false"' "$tests"
           echo "Pinned Web PR #304 and verified region-level busy semantics in the clinical worklist journey."
