@@ -498,6 +498,79 @@ $care_facility_acceptance$;
         raise RuntimeError(f"Hospital-to-CareFacility compatibility acceptance failed: {safe_error}")
 
 
+
+def assert_facility_site_primary_mapping(
+    tenant_id: str,
+    site_id: str,
+    parent_site_id: str,
+    care_facility_id: str,
+) -> None:
+    """Assert the new site and its primary CareFacility association are tenant-bound."""
+    tenant_sql = str(uuid.UUID(tenant_id))
+    site_sql = str(uuid.UUID(site_id))
+    parent_sql = str(uuid.UUID(parent_site_id))
+    care_facility_sql = str(uuid.UUID(care_facility_id))
+    sql = f"""
+DO $facility_site_admin_acceptance$
+DECLARE
+    v_site_count integer;
+    v_link_count integer;
+    v_primary_count integer;
+BEGIN
+    SELECT COUNT(*)
+      INTO v_site_count
+      FROM facility_sites
+     WHERE "TenantId" = '{tenant_sql}'::uuid
+       AND "Id" = '{site_sql}'::uuid
+       AND "ParentSiteId" = '{parent_sql}'::uuid
+       AND "SiteKind" = 'Branch'
+       AND "IsActive" IS TRUE;
+
+    IF v_site_count <> 1 THEN
+        RAISE EXCEPTION 'Expected exactly one active same-tenant Branch site with the selected parent.';
+    END IF;
+
+    SELECT COUNT(*)
+      INTO v_link_count
+      FROM care_facility_sites
+     WHERE "TenantId" = '{tenant_sql}'::uuid
+       AND "FacilitySiteId" = '{site_sql}'::uuid
+       AND "CareFacilityId" = '{care_facility_sql}'::uuid
+       AND "IsPrimary" IS TRUE;
+
+    IF v_link_count <> 1 THEN
+        RAISE EXCEPTION 'Expected the new Branch to be the primary site for exactly the selected CareFacility.';
+    END IF;
+
+    SELECT COUNT(*)
+      INTO v_primary_count
+      FROM care_facility_sites
+     WHERE "TenantId" = '{tenant_sql}'::uuid
+       AND "CareFacilityId" = '{care_facility_sql}'::uuid
+       AND "IsPrimary" IS TRUE;
+
+    IF v_primary_count <> 1 THEN
+        RAISE EXCEPTION 'A CareFacility must have exactly one primary FacilitySite.';
+    END IF;
+END
+$facility_site_admin_acceptance$;
+"""
+    command = [
+        "docker", "compose",
+        "--project-name", "heapcare-fullstack-ci",
+        "--env-file", str(ENV_FILE),
+        "-f", str(LOCAL_ROOT / "docker-compose.yml"),
+        "-f", str(LOCAL_ROOT / "docker-compose.observability.yml"),
+        "exec", "-T", "postgres",
+        "psql", "-U", "compilecare", "-d", "compilecare",
+        "-v", "ON_ERROR_STOP=1",
+        "-c", sql,
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+    if result.returncode != 0:
+        safe_error = (result.stderr or result.stdout or "no database output")[-2000:]
+        raise RuntimeError(f"FacilitySite primary association acceptance failed: {safe_error}")
+
 def create_department(api: Api, token: str, tenant_id: str, hospital_id: str, name: str, code: str) -> str:
     body = require_status(
         f"Create department {code}",
@@ -1668,6 +1741,228 @@ def run() -> None:
     assert_hospital_operating_facility_mapping(tenant_b, hospital_b)
     print("Verified Hospital A and B each own one tenant-scoped Hospital CareFacility and one primary physical Hospital site.")
 
+
+    # Exercise the newly exposed tenant-owned FacilitySite registry with a real
+    # Keycloak TenantAdmin identity. HospitalId remains the compatibility key;
+    # this flow does not introduce patient or clinical access through site links.
+    tenant_a_sites = require_status(
+        "TenantAdmin lists only Tenant A FacilitySites",
+        api.call("GET", "/api/v1/facility-sites?page=1&pageSize=50", tokens["tenant-a-admin"], tenant_a),
+        200,
+    )
+    tenant_a_site_items = tenant_a_sites.get("items", [])
+    if tenant_a_sites.get("totalCount") != 1 or len(tenant_a_site_items) != 1:
+        raise AssertionError(f"Expected only the original Hospital A site before branch creation: {tenant_a_sites!r}")
+    original_hospital_a_site = tenant_a_site_items[0]
+    if original_hospital_a_site.get("id") != hospital_a:
+        raise AssertionError(f"Tenant A site registry returned an unexpected site: {original_hospital_a_site!r}")
+    original_site_links = original_hospital_a_site.get("careFacilities", [])
+    if len(original_site_links) != 1 or original_site_links[0].get("isPrimary") is not True:
+        raise AssertionError(f"Hospital A compatibility site must initially be the primary CareFacility site: {original_site_links!r}")
+    operating_care_facility_id = original_site_links[0].get("careFacilityId")
+    if not operating_care_facility_id:
+        raise AssertionError("Hospital A site did not return its linked operational CareFacility identifier.")
+
+    branch_code = f"NS-{suffix.upper()}"
+    new_site = require_status(
+        "TenantAdmin creates a physical Branch site under Hospital A",
+        api.call(
+            "POST",
+            "/api/v1/facility-sites",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI Hospital A North Branch",
+                "code": branch_code,
+                "siteKind": "Branch",
+                "parentSiteId": hospital_a,
+                "timeZoneId": "Asia/Kolkata",
+                "isActive": True,
+            },
+        ),
+        201,
+    )
+    facility_site_id = new_site.get("id")
+    if not facility_site_id or new_site.get("parentSiteId") != hospital_a:
+        raise AssertionError(f"FacilitySite create response did not preserve the selected parent: {new_site!r}")
+
+    updated_primary_link = require_status(
+        "TenantAdmin associates the new Branch with Hospital A's CareFacility as primary",
+        api.call(
+            "PUT",
+            f"/api/v1/facility-sites/{facility_site_id}/care-facilities/{operating_care_facility_id}",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {"isPrimary": True},
+        ),
+        200,
+    )
+    primary_links = [
+        link for link in updated_primary_link.get("careFacilities", [])
+        if link.get("careFacilityId") == operating_care_facility_id
+    ]
+    if len(primary_links) != 1 or primary_links[0].get("isPrimary") is not True:
+        raise AssertionError(f"New Branch did not become the primary site for Hospital A: {updated_primary_link!r}")
+
+    original_site_after_reassignment = require_status(
+        "Read the former Hospital A primary site after reassignment",
+        api.call("GET", f"/api/v1/facility-sites/{hospital_a}", tokens["tenant-a-admin"], tenant_a),
+        200,
+    )
+    former_primary_links = [
+        link for link in original_site_after_reassignment.get("careFacilities", [])
+        if link.get("careFacilityId") == operating_care_facility_id
+    ]
+    if len(former_primary_links) != 1 or former_primary_links[0].get("isPrimary") is not False:
+        raise AssertionError(f"Primary-site reassignment must retain and demote the old association: {original_site_after_reassignment!r}")
+
+    assert_facility_site_primary_mapping(
+        tenant_a,
+        facility_site_id,
+        hospital_a,
+        operating_care_facility_id,
+    )
+
+    updated_site = require_status(
+        "TenantAdmin updates Branch metadata without changing its parent or ownership",
+        api.call(
+            "PUT",
+            f"/api/v1/facility-sites/{facility_site_id}",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI Hospital A North Branch Updated",
+                "code": branch_code,
+                "siteKind": "Branch",
+                "parentSiteId": hospital_a,
+                "timeZoneId": "Asia/Kolkata",
+                "isActive": True,
+            },
+        ),
+        200,
+    )
+    if updated_site.get("name") != "CI Hospital A North Branch Updated":
+        raise AssertionError(f"FacilitySite metadata update was not persisted: {updated_site!r}")
+
+    duplicate_site_code = api.call(
+        "POST",
+        "/api/v1/facility-sites",
+        tokens["tenant-a-admin"],
+        tenant_a,
+        {
+            "name": "CI Duplicate Site Code",
+            "code": branch_code,
+            "siteKind": "Branch",
+            "isActive": True,
+        },
+    )
+    require_status("TenantAdmin cannot create duplicate Tenant-unique site codes", duplicate_site_code, 409)
+
+    child_site = require_status(
+        "TenantAdmin creates a child Campus beneath the new Branch",
+        api.call(
+            "POST",
+            "/api/v1/facility-sites",
+            tokens["tenant-a-admin"],
+            tenant_a,
+            {
+                "name": "CI North Branch Annex",
+                "code": f"ANNEX-{suffix.upper()}",
+                "siteKind": "Campus",
+                "parentSiteId": facility_site_id,
+                "isActive": True,
+            },
+        ),
+        201,
+    )
+    cycle_update = api.call(
+        "PUT",
+        f"/api/v1/facility-sites/{facility_site_id}",
+        tokens["tenant-a-admin"],
+        tenant_a,
+        {
+            "name": "CI Hospital A North Branch Updated",
+            "code": branch_code,
+            "siteKind": "Branch",
+            "parentSiteId": child_site["id"],
+            "timeZoneId": "Asia/Kolkata",
+            "isActive": True,
+        },
+    )
+    require_status("FacilitySite rejects a parent cycle that would include a descendant", cycle_update, 400)
+
+    expect_api_status(
+        "FacilitySite registry does not expose physical deletion",
+        api,
+        "DELETE",
+        f"/api/v1/facility-sites/{facility_site_id}",
+        tokens["tenant-a-admin"],
+        tenant_a,
+        405,
+    )
+    expect_api_status(
+        "FacilityViewer can read tenant-owned FacilitySites",
+        api,
+        "GET",
+        "/api/v1/facility-sites?page=1&pageSize=50",
+        tokens["facility-viewer"],
+        tenant_a,
+        200,
+    )
+    expect_api_status(
+        "FacilityViewer cannot create tenant-owned FacilitySites without facility.write",
+        api,
+        "POST",
+        "/api/v1/facility-sites",
+        tokens["facility-viewer"],
+        tenant_a,
+        403,
+        {
+            "name": "CI Forbidden Branch",
+            "code": f"DENIED-{suffix.upper()}",
+            "siteKind": "Branch",
+            "isActive": True,
+        },
+    )
+    expect_api_status(
+        "Tenant B cannot read Tenant A FacilitySites",
+        api,
+        "GET",
+        f"/api/v1/facility-sites/{facility_site_id}",
+        tokens["tenant-b-admin"],
+        tenant_b,
+        404,
+    )
+    expect_api_status(
+        "Tenant B cannot set a Tenant A FacilitySite as its parent",
+        api,
+        "POST",
+        "/api/v1/facility-sites",
+        tokens["tenant-b-admin"],
+        tenant_b,
+        404,
+        {
+            "name": "CI Cross-Tenant Parent Rejected",
+            "code": f"CROSS-{suffix.upper()}",
+            "siteKind": "Branch",
+            "parentSiteId": facility_site_id,
+            "isActive": True,
+        },
+    )
+    tenant_b_sites = require_status(
+        "Tenant B lists only its own FacilitySites",
+        api.call("GET", "/api/v1/facility-sites?page=1&pageSize=50", tokens["tenant-b-admin"], tenant_b),
+        200,
+    )
+    if any(item.get("id") == facility_site_id for item in tenant_b_sites.get("items", [])):
+        raise AssertionError("Tenant B FacilitySite list included a Tenant A site.")
+
+    print(
+        "Verified real-Keycloak TenantAdmin FacilitySite create/update, unique codes, primary reassignment, "
+        "PostgreSQL tenant relationships, parent-cycle rejection, FacilityViewer read-only access, "
+        "cross-tenant denial and retained/no-delete behavior."
+    )
+
     department_a = create_department(
         api, tokens["shared"], tenant_a, hospital_a,
         "CI Department A", f"DA-{suffix.upper()}"
@@ -1703,6 +1998,34 @@ def run() -> None:
             "TenantAdmin-created HospitalAdmin must be limited to one Hospital: "
             f"{tenant_admin_hospital_admin!r}"
         )
+
+
+    expect_api_status(
+        "Hospital-scoped HospitalAdmin cannot enumerate or modify tenant-owned FacilitySites",
+        api,
+        "GET",
+        "/api/v1/facility-sites?page=1&pageSize=50",
+        tokens["tenant-admin-hospital-admin"],
+        tenant_a,
+        403,
+    )
+    expect_api_status(
+        "Hospital-scoped HospitalAdmin cannot update tenant-owned FacilitySites",
+        api,
+        "PUT",
+        f"/api/v1/facility-sites/{facility_site_id}",
+        tokens["tenant-admin-hospital-admin"],
+        tenant_a,
+        403,
+        {
+            "name": "CI Hospital Scope Must Not Update Tenant Registry",
+            "code": branch_code,
+            "siteKind": "Branch",
+            "parentSiteId": hospital_a,
+            "timeZoneId": "Asia/Kolkata",
+            "isActive": True,
+        },
+    )
 
     expect_api_status(
         "TenantAdmin cannot delegate a tenant-wide HospitalAdmin",
