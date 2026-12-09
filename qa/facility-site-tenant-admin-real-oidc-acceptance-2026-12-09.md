@@ -5,7 +5,7 @@
 ## Exact cross-repository refs
 
 - HeapCare.Api: `771a3c4948e09f3d2698bdf4d17588a8cc8b9fc4` — [PR #219](https://github.com/HeapCare/HeapCare.Api/pull/219)
-- HeapCare.Web: `72d81244104c7d4383dfb6de126d88bd358fcc5b` (mainline)
+- HeapCare.Web: `f93bfb10169a0b1f3544bf63db1901338dc6f5ce` (mainline)
 - HeapCare.Local: `test/facility-site-tenant-admin-real-oidc-20261209`
 
 ## Acceptance scope
