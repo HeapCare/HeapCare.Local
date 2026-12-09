@@ -453,11 +453,6 @@ jobs:
           grep -Fq 'SearchPatientLedgerAsync' HeapCare.Api/src/HeapCare.Infrastructure/Billing/BillingService.cs
           grep -Fq 'patient-ledger/search' HeapCare.Web/src/api/heapcare.ts
           echo "Verified exact API #215 and Web #294 merge-candidate SHAs include current mainline billing identity/ledger and TenantAdmin role/scope changes."
-          grep -Fq 'hasTenantScopedPermission(selectedContext?.roleAssignments, "facility.read")' HeapCare.Web/src/app/App.tsx
-          grep -Fq 'canReadSiteRegistry && <FacilitySiteRegistry' HeapCare.Web/src/features/facilities/FacilityManagement.tsx
-          grep -Fq 'scopeType === "Tenant"' HeapCare.Web/src/app/workspaceSelection.ts
-          grep -Fq 'real Keycloak TenantAdmin can create and update tenant-owned physical sites' HeapCare.Web/e2e-real/facility-site-registry.spec.ts
-          grep -Fq 'Hospital-only HospitalAdmin does not receive tenant-wide site registry UI' HeapCare.Web/e2e-real/facility-site-registry.spec.ts
           echo "API commit: $api_sha"
           echo "Web commit: $web_sha"
 
@@ -493,7 +488,7 @@ jobs:
           api_sha="$(git -C HeapCare.Api rev-parse HEAD)"
           web_sha="$(git -C HeapCare.Web rev-parse HEAD)"
           test "$api_sha" = "f464eed594df8e86785dd28d09e66baafb29cd68"
-          test "$web_sha" = "72d81244104c7d4383dfb6de126d88bd358fcc5b"
+          test "$web_sha" = "c5ff11c421b0c7266d25ff0ad67ac81b6139d355"
           grep -Fq 'interface IFacilitySiteService' HeapCare.Api/src/HeapCare.Application/Facilities/FacilitySiteContracts.cs
           grep -Fq 'CanAccessTenant(TenantPermissions.FacilityRead)' HeapCare.Api/src/HeapCare.Infrastructure/Facilities/FacilitySiteService.cs
           grep -Fq 'CanAccessTenant(TenantPermissions.FacilityWrite)' HeapCare.Api/src/HeapCare.Infrastructure/Facilities/FacilitySiteService.cs
@@ -501,6 +496,11 @@ jobs:
           grep -Fq 'def run_facility_site_registry_acceptance' HeapCare.Local/local/scripts/verify-authenticated-tenancy.py
           grep -Fq 'Hospital-scoped HospitalAdmin cannot list the tenant-wide FacilitySite registry' HeapCare.Local/local/scripts/verify-authenticated-tenancy.py
           grep -Fq 'Tenant A cannot read a FacilitySite owned by Tenant B' HeapCare.Local/local/scripts/verify-authenticated-tenancy.py
+          grep -Fq 'hasTenantScopedPermission(selectedContext?.roleAssignments, "facility.read")' HeapCare.Web/src/app/App.tsx
+          grep -Fq 'canReadSiteRegistry && <FacilitySiteRegistry' HeapCare.Web/src/features/facilities/FacilityManagement.tsx
+          grep -Fq 'scopeType === "Tenant"' HeapCare.Web/src/app/workspaceSelection.ts
+          grep -Fq 'real Keycloak TenantAdmin can create and update tenant-owned physical sites' HeapCare.Web/e2e-real/facility-site-registry.spec.ts
+          grep -Fq 'Hospital-only HospitalAdmin does not receive tenant-wide site registry UI' HeapCare.Web/e2e-real/facility-site-registry.spec.ts
           echo "Pinned the FacilitySite API and Web revisions and verified real-Keycloak site-registry acceptance contracts."
           echo "API commit: $api_sha"
           echo "Web commit: $web_sha"
