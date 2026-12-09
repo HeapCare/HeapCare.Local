@@ -538,7 +538,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           web_sha="$(git -C HeapCare.Web rev-parse HEAD)"
-          test "$web_sha" = "0167ed1f035a79f9e268d6685ab0194d31e841bf"
+          test "$web_sha" = "ab0f04046827e3bf5b61770cc3d47a088f6da83f"
           grep -Fq 'aria-busy={loading || loadingMore || Boolean(openingNoteId)}' HeapCare.Web/src/features/clinical/PatientHistoryTimeline.tsx
           grep -Fq 'Loading previous signed note…' HeapCare.Web/src/features/clinical/PatientHistoryTimeline.tsx
           grep -Fq 'Loading signed note from' HeapCare.Web/src/features/clinical/PatientHistoryTimeline.tsx
