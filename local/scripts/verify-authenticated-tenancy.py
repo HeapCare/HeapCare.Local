@@ -502,6 +502,7 @@ def run_facility_site_registry_acceptance(
     api: Api,
     tokens: dict[str, str],
     subjects: dict[str, str],
+    issuer: str,
     tenant_a: str,
     tenant_b: str,
     hospital_a: str,
@@ -819,7 +820,7 @@ def run_facility_site_registry_acceptance(
             tenant_a_token,
             tenant_a,
             {
-                "issuer": ISSUER,
+                "issuer": issuer,
                 "subject": subjects["site-hospital-admin"],
                 "role": "HospitalAdmin",
                 "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
@@ -2079,7 +2080,7 @@ def run() -> None:
     print("Verified Hospital A and B each own one tenant-scoped Hospital CareFacility and one primary physical Hospital site.")
 
     run_facility_site_registry_acceptance(
-        api, tokens, subjects, tenant_a, tenant_b, hospital_a, hospital_b, suffix
+        api, tokens, subjects, issuer, tenant_a, tenant_b, hospital_a, hospital_b, suffix
     )
 
     department_a = create_department(
