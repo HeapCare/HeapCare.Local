@@ -499,7 +499,7 @@ jobs:
           grep -Fq 'cannot be the site itself or one of its descendants' "$service"
           grep -Fq 'There is intentionally no DELETE endpoint.' "$endpoints"
           ! grep -Fq 'FacilitySite' HeapCare.Api/src/HeapCare.Application/Tenancy/TenantPermissionCatalog.cs
-          grep -Fq 'TenantAdmin_CanCreateUpdateAndAssociateSitesWithoutChangingPatientAccess' "$api_tests"
+          grep -Fq 'TenantAdmin_CanCreateUpdateAndAssociateSites_WithoutChangingPatientAccess' "$api_tests"
           grep -Fq 'FacilitySites_AreIsolatedByTenantAndRejectCrossTenantParents' "$api_tests"
           grep -Fq 'HospitalScopedAssignment_CannotReadOrManageTenantOwnedSiteRegistry' "$api_tests"
           grep -Fq 'def assert_facility_site_primary_mapping' "$fixture"
