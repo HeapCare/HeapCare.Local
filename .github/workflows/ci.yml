@@ -460,7 +460,7 @@ jobs:
           web_component="HeapCare.Web/src/features/memberships/InvitationAcceptance.tsx"
           web_tests="HeapCare.Web/src/features/memberships/InvitationAcceptance.test.tsx"
           web_invitation_test="HeapCare.Web/e2e-real/tenant-invitation-acceptance.spec.ts"
-          local_fixture="HeapCare.Local/local/scripts/verify-authenticated-tenancy.py"
+          local_fixture="local/scripts/verify-authenticated-tenancy.py"
 
           grep -Fq 'MapGroup("/api/v1/invitations")' "$api_endpoint"
           grep -Fq 'MapPost("/accept"' "$api_endpoint"
