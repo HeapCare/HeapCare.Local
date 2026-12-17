@@ -6456,7 +6456,19 @@ RETURNING "RoleAssignmentId";
     # Prepare a separate first-TenantAdmin invitation for the real browser journey.
     # This is a dedicated synthetic tenant and invitee; the ordinary role and
     # invitation fixtures above remain unchanged.
-    invitation_e2e_claims = decode_jwt_payload(tokens["invitation-acceptance-e2e"])
+    invitation_e2e_platform_token, invitation_e2e_platform_subject = user_access_token(
+        usernames["platform"], password, issuer
+    )
+    if invitation_e2e_platform_subject != subjects["platform"]:
+        raise AssertionError("The refreshed PlatformOperator token belongs to a different OIDC subject.")
+
+    invitation_e2e_token, invitation_e2e_subject = user_access_token(
+        usernames["invitation-acceptance-e2e"], password, issuer
+    )
+    if invitation_e2e_subject == subjects["platform"]:
+        raise AssertionError("The invited browser identity must be distinct from the PlatformOperator.")
+
+    invitation_e2e_claims = decode_jwt_payload(invitation_e2e_token)
     invitation_e2e_email = invitation_e2e_claims.get("email")
     if (
         not invitation_e2e_email
@@ -6466,7 +6478,7 @@ RETURNING "RoleAssignmentId";
 
     invitation_e2e_tenant = create_tenant(
         api,
-        tokens["platform"],
+        invitation_e2e_platform_token,
         "CI Initial TenantAdmin Invitation",
         f"ci-initial-admin-{suffix}",
     )
@@ -6475,7 +6487,7 @@ RETURNING "RoleAssignmentId";
         api.call(
             "POST",
             f"/api/v1/platform/tenants/{invitation_e2e_tenant}/initial-administrator-invitations",
-            tokens["platform"],
+            invitation_e2e_platform_token,
             payload={
                 "invitedEmail": invitation_e2e_email,
                 "expiresAtUtc": None,
