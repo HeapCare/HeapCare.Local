@@ -1166,10 +1166,14 @@ jobs:
             --configuration Release -p:Version=1.0.3 -o "$feed"
           dotnet pack src/HeapCare.Observability.AspNetCore/HeapCare.Observability.AspNetCore.csproj \
             --configuration Release -p:Version=1.0.3 -o "$feed"
+          # API main consumes the worker trace-propagation package 1.0.5.
+          dotnet pack src/HeapCare.Observability.Worker/HeapCare.Observability.Worker.csproj \
+            --configuration Release -p:Version=1.0.5 -o "$feed"
           test -s "$feed/HeapCare.Observability.1.0.2.nupkg"
           test -s "$feed/HeapCare.Observability.AspNetCore.1.0.2.nupkg"
           test -s "$feed/HeapCare.Observability.1.0.3.nupkg"
           test -s "$feed/HeapCare.Observability.AspNetCore.1.0.3.nupkg"
+          test -s "$feed/HeapCare.Observability.Worker.1.0.5.nupkg"
           cat > "$GITHUB_WORKSPACE/HeapCare.Api/NuGet.Config" <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <configuration>
