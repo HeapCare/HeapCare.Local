@@ -484,7 +484,7 @@ jobs:
           grep -Fq 'initialTenantAdminInvitation' "$local_fixture"
           grep -Fq 'initial-administrator-invitations' "$local_fixture"
           grep -Fq 'invitation_e2e_secret = invitation_e2e.get("localSecret")' "$local_fixture"
-          grep -Fq 'Use a different sign-in identity' "$web_invitation_test"
+          grep -Fq 'Use a different sign-in identity' "$web_component"
 
           echo "Secure invitation acceptance source contract is present in the exact API and Web revisions."
           echo "API commit: $api_sha"
