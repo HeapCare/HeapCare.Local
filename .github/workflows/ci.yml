@@ -453,12 +453,14 @@ jobs:
           api_sha="$(git -C HeapCare.Api rev-parse HEAD)"
           web_sha="$(git -C HeapCare.Web rev-parse HEAD)"
           test "$api_sha" = "000ccd5690ade7822be4a674764226796302128c"
-          test "$web_sha" = "c8cce9de8cc61aba743e7759bbebbd2b4d02bf44"
+          test "$web_sha" = "52fde41ecb18abb570639e4afc1818fca3d25e6a"
 
           api_endpoint="HeapCare.Api/src/HeapCare.Api/Endpoints/TenantInvitationEndpoints.cs"
           web_app="HeapCare.Web/src/app/App.tsx"
           web_component="HeapCare.Web/src/features/memberships/InvitationAcceptance.tsx"
           web_tests="HeapCare.Web/src/features/memberships/InvitationAcceptance.test.tsx"
+          web_invitation_test="HeapCare.Web/e2e-real/tenant-invitation-acceptance.spec.ts"
+          local_fixture="HeapCare.Local/local/scripts/verify-authenticated-tenancy.py"
 
           grep -Fq 'MapGroup("/api/v1/invitations")' "$api_endpoint"
           grep -Fq 'MapPost("/accept"' "$api_endpoint"
@@ -478,6 +480,11 @@ jobs:
           grep -Fq 'Use a different sign-in identity' "$web_component"
           grep -Fq 'await manager.removeUser()' "$web_component"
           grep -Fq 'extraQueryParams: { prompt: "login" }' "$web_component"
+          grep -Fq 'real Keycloak invitee switches identity and accepts the initial TenantAdmin invitation' "$web_invitation_test"
+          grep -Fq 'initialTenantAdminInvitation' "$local_fixture"
+          grep -Fq 'initial-administrator-invitations' "$local_fixture"
+          grep -Fq 'invitation_e2e_secret = invitation_e2e.get("localSecret")' "$local_fixture"
+          grep -Fq 'Use a different sign-in identity' "$web_invitation_test"
 
           echo "Secure invitation acceptance source contract is present in the exact API and Web revisions."
           echo "API commit: $api_sha"
