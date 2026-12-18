@@ -1286,7 +1286,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-requester", "clinician-reviewer", "tenant-admin-hospital-admin", "tenant-admin-negative-broad-hospital-admin", "tenant-admin-negative-clinical-user", "tenant-admin-negative-tenant-admin", "site-hospital-admin")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-requester", "clinician-reviewer", "tenant-admin-hospital-admin", "tenant-admin-negative-broad-hospital-admin", "tenant-admin-negative-clinical-user", "tenant-admin-negative-tenant-admin", "site-hospital-admin", "invitation-acceptance-e2e")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -6453,6 +6453,66 @@ RETURNING "RoleAssignmentId";
         raise RuntimeError("HEAPCARE_BROWSER_TEST_USER_FILE must point to the runner-temporary browser credential file.")
     browser_user_path = Path(browser_user_file)
     browser_user_path.parent.mkdir(parents=True, exist_ok=True)
+    # Prepare a separate first-TenantAdmin invitation for the real browser journey.
+    # This is a dedicated synthetic tenant and invitee; the ordinary role and
+    # invitation fixtures above remain unchanged.
+    invitation_e2e_platform_token, invitation_e2e_platform_subject = user_access_token(
+        usernames["platform"], password, issuer
+    )
+    if invitation_e2e_platform_subject != subjects["platform"]:
+        raise AssertionError("The refreshed PlatformOperator token belongs to a different OIDC subject.")
+
+    invitation_e2e_token, invitation_e2e_subject = user_access_token(
+        usernames["invitation-acceptance-e2e"], password, issuer
+    )
+    if invitation_e2e_subject == subjects["platform"]:
+        raise AssertionError("The invited browser identity must be distinct from the PlatformOperator.")
+
+    invitation_e2e_claims = decode_jwt_payload(invitation_e2e_token)
+    invitation_e2e_email = invitation_e2e_claims.get("email")
+    if (
+        not invitation_e2e_email
+        or invitation_e2e_claims.get("email_verified") is not True
+    ):
+        raise AssertionError("The browser invitation identity must have one verified synthetic email claim.")
+
+    invitation_e2e_tenant = create_tenant(
+        api,
+        invitation_e2e_platform_token,
+        "CI Initial TenantAdmin Invitation",
+        f"ci-initial-admin-{suffix}",
+    )
+    invitation_e2e = require_status(
+        "Create the initial TenantAdmin invitation for the real browser acceptance journey",
+        api.call(
+            "POST",
+            f"/api/v1/platform/tenants/{invitation_e2e_tenant}/initial-administrator-invitations",
+            invitation_e2e_platform_token,
+            payload={
+                "invitedEmail": invitation_e2e_email,
+                "expiresAtUtc": None,
+                "reason": "Synthetic real-Keycloak browser acceptance for initial TenantAdmin onboarding.",
+                "idempotencyKey": f"ci-initial-tenant-admin-browser-{suffix}",
+            },
+        ),
+        201,
+    )
+    invitation_e2e_secret = invitation_e2e.get("localSecret")
+    invitation_e2e_roles = invitation_e2e.get("roleAssignments", [])
+    if (
+        invitation_e2e.get("status") != "Pending"
+        or invitation_e2e.get("deliveryStatus") != "DevelopmentHandOff"
+        or not isinstance(invitation_e2e_secret, str)
+        or len(invitation_e2e_secret) < 40
+        or len(invitation_e2e_roles) != 1
+        or invitation_e2e_roles[0].get("roleCode") != "TenantAdmin"
+        or len(invitation_e2e_roles[0].get("scopes", [])) != 1
+        or invitation_e2e_roles[0]["scopes"][0].get("scopeType") != "Tenant"
+    ):
+        raise AssertionError(
+            "The browser fixture did not receive a Pending, Development-only, tenant-scoped TenantAdmin invitation."
+        )
+
     browser_user_path.write_text(
         json.dumps(
             {
@@ -6465,6 +6525,13 @@ RETURNING "RoleAssignmentId";
                 "users": {
                     name: {"username": username, "password": password}
                     for name, username in usernames.items()
+                },
+                "initialTenantAdminInvitation": {
+                    "username": usernames["invitation-acceptance-e2e"],
+                    "password": password,
+                    "email": invitation_e2e_email,
+                    "secret": invitation_e2e_secret,
+                    "tenantId": invitation_e2e_tenant,
                 },
                 "tenantAId": tenant_a,
                 "tenantBId": tenant_b,
