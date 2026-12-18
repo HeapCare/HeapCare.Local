@@ -157,7 +157,11 @@ def main() -> int:
             if not archive_path.is_file() or archive_path.stat().st_size == 0:
                 raise RuntimeError("PostgreSQL produced an empty logical backup archive.")
 
-            digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            checksum = hashlib.sha256()
+            with archive_path.open("rb") as archive:
+                for chunk in iter(lambda: archive.read(1024 * 1024), b""):
+                    checksum.update(chunk)
+            digest = checksum.hexdigest()
             print(f"Backup archive created (SHA-256: {digest}).")
 
             print("Copying the archive into the PostgreSQL container for validation...")
