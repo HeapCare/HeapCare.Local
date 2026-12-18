@@ -93,6 +93,18 @@ bash local/scripts/verify-stack.sh
 
 The script checks all nine application and observability services, PostgreSQL readiness, Web/API/OpenAPI, Keycloak OIDC discovery, Prometheus, Jaeger, Elasticsearch, Kibana, Collector metrics and the API metrics endpoint. It never prints credentials or reads patient data. These checks are only an infrastructure smoke test; complete the authenticated acceptance checklist separately with synthetic records. Passing this script does not prove tenant authorization, patient workflows, telemetry delivery or production readiness.
 
+### Verify PostgreSQL logical backup and restore
+
+After the local Compose stack is running, verify that the PostgreSQL database can be exported and restored into a separate temporary database:
+
+```bash
+python3 local/scripts/verify-postgres-backup-restore.py
+```
+
+The command creates a private temporary custom-format archive, validates it with `pg_restore`, restores it to a uniquely named scratch database, compares table names and row counts, then removes the scratch database and temporary archive. It leaves the active `compilecare` database unchanged.
+
+Use synthetic local data only. This is a repeatable logical restore smoke test—not encryption, off-site retention, WAL/point-in-time recovery, production disaster recovery, or an RTO/RPO exercise. Do not treat a local backup as a production backup or store real patient data in an unencrypted development archive.
+
 ### Targeted pre-merge cross-repository acceptance (CI only)
 
 The Local full-stack workflow can be manually dispatched against feature branches before they are merged. This validates a coordinated API/Web change against real Keycloak-issued synthetic identities without changing a developer checkout or persistent environment.
