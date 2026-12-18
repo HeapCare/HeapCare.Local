@@ -6501,7 +6501,7 @@ RETURNING "RoleAssignmentId";
     invitation_e2e_roles = invitation_e2e.get("roleAssignments", [])
     if (
         invitation_e2e.get("status") != "Pending"
-        or invitation_e2e.get("deliveryStatus") != "NotConfigured"
+        or invitation_e2e.get("deliveryStatus") != "DevelopmentHandOff"
         or not isinstance(invitation_e2e_secret, str)
         or len(invitation_e2e_secret) < 40
         or len(invitation_e2e_roles) != 1
