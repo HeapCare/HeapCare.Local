@@ -153,9 +153,15 @@ def traced_get(path, trace_id, parent_span_id, correlation_id):
     return status, body
 
 
-def get_trace_spans(trace_id, timeout_seconds=120):
+def get_trace_spans(
+    trace_id,
+    timeout_seconds=120,
+    expected_parent_id=None,
+    require_database_child=False,
+):
     deadline = time.monotonic() + timeout_seconds
     last_result = {}
+    last_spans = []
     while time.monotonic() < deadline:
         try:
             body, _ = get(f"{JAEGER}/api/v3/traces/{trace_id}")
@@ -187,11 +193,53 @@ def get_trace_spans(trace_id, timeout_seconds=120):
                                 "scopeName": scope_name,
                             })
 
+            last_spans = spans
             if spans:
-                return spans
+                if expected_parent_id is None:
+                    return spans
+
+                # Jaeger can expose spans from one trace in separate batches.
+                # Do not stop polling when the first child arrives: wait until
+                # the API server span carrying the caller's supplied traceparent
+                # is queryable too.
+                server_spans = [
+                    entry for entry in spans
+                    if parent_span_id(entry) == expected_parent_id.lower()
+                    and entry["serviceName"] == "HeapCare.Api"
+                ]
+                if server_spans:
+                    if not require_database_child:
+                        return spans
+
+                    # /health/ready must also contain its Npgsql/PostgreSQL
+                    # child before the trace is considered complete.
+                    spans_by_id = {span_id(entry): entry for entry in spans}
+                    for server_entry in server_spans:
+                        server_id = span_id(server_entry)
+                        for entry in spans:
+                            span = entry["span"]
+                            name = span.get("name", "").lower()
+                            scope_name = entry.get("scopeName", "").lower()
+                            attributes_text = attributes_as_text(span)
+                            database_signal = (
+                                "npgsql" in scope_name
+                                or "postgresql" in attributes_text
+                                or "db.system=postgresql" in attributes_text
+                                or name.startswith("connect ")
+                                or name.startswith("postgresql")
+                            )
+                            if database_signal and is_descendant_of(entry, server_id, spans_by_id):
+                                return spans
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
             pass
         time.sleep(2)
+
+    if expected_parent_id is not None:
+        raise RuntimeError(
+            f"Trace {trace_id} did not expose the expected HeapCare.Api server span "
+            f"with parent {expected_parent_id!r} and required database child={require_database_child}. "
+            f"Observed spans: {[(entry['span'].get('name'), span_id(entry), parent_span_id(entry), entry.get('scopeName')) for entry in last_spans]!r}"
+        )
 
     raise RuntimeError(
         f"Trace {trace_id} did not become queryable in Jaeger. "
@@ -313,7 +361,7 @@ probe_status, _ = traced_get(
 if probe_status != 204:
     raise RuntimeError(f"Trace/log diagnostic endpoint returned HTTP {probe_status}, expected 204.")
 
-trace_spans = get_trace_spans(trace_id)
+trace_spans = get_trace_spans(trace_id, expected_parent_id=parent_id)
 matching_server_spans = [
     entry for entry in trace_spans
     if parent_span_id(entry) == parent_id.lower()
@@ -363,7 +411,11 @@ db_health = json.loads(db_body)
 if db_health.get("status") != "Healthy":
     raise RuntimeError(f"Database health check was not Healthy: {db_health!r}")
 
-db_trace_spans = get_trace_spans(db_trace_id)
+db_trace_spans = get_trace_spans(
+    db_trace_id,
+    expected_parent_id=db_parent_id,
+    require_database_child=True,
+)
 db_server_spans = [
     entry for entry in db_trace_spans
     if parent_span_id(entry) == db_parent_id.lower()
