@@ -2344,7 +2344,6 @@ def run() -> None:
 
     expect_api_status(
         "Asset operator cannot access sibling hospital outside assignment scope",
-        "Asset operator cannot access sibling hospital outside assignment scope",
         api, "GET", f"/api/v1/hospitals/{hospital_b}/assets",
         tokens["asset-inventory-manager"], tenant_a, 404
     )
