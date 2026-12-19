@@ -2303,7 +2303,7 @@ def run() -> None:
     ):
         raise AssertionError(
             "Real-Keycloak service-due worklist did not return the latest operator-entered due date "
-            f"with the inactive asset state: {asset_service_due!r}"
+            f"with the active asset state: {asset_service_due!r}"
         )
 
     # A later append without a next-due date supersedes the older dated entry.
