@@ -2299,7 +2299,7 @@ def run() -> None:
         or due_items[0].get("assetId") != asset_id
         or due_items[0].get("serviceRecordId") != asset_service_record.get("id")
         or due_items[0].get("nextDueOn") != "2027-06-01"
-        or due_items[0].get("isActive") is not False
+        or due_items[0].get("isActive") is not True
     ):
         raise AssertionError(
             "Real-Keycloak service-due worklist did not return the latest operator-entered due date "
