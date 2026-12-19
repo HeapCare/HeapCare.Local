@@ -1286,7 +1286,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-requester", "clinician-reviewer", "tenant-admin-hospital-admin", "tenant-admin-negative-broad-hospital-admin", "tenant-admin-negative-clinical-user", "tenant-admin-negative-tenant-admin", "site-hospital-admin", "invitation-acceptance-e2e")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-requester", "clinician-reviewer", "tenant-admin-hospital-admin", "tenant-admin-negative-broad-hospital-admin", "tenant-admin-negative-clinical-user", "tenant-admin-negative-tenant-admin", "site-hospital-admin", "invitation-acceptance-e2e", "asset-inventory-manager")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -1660,6 +1660,8 @@ def run() -> None:
     }
     tenant_admin_forbidden_grants = {
         "facility.delete",
+        "asset.read",
+        "asset.manage",
         "patient.read",
         "patient.register",
         "patient.identity.read",
@@ -1814,6 +1816,8 @@ def run() -> None:
             "prescription.sign",
             "prescription.cancel",
             "billing.patient.identity.read",
+            "asset.read",
+            "asset.manage",
             "inpatient.admission.request",
             "inpatient.admission.approve",
             *clinician_governance_permission_codes,
@@ -2078,6 +2082,171 @@ def run() -> None:
     assert_hospital_operating_facility_mapping(tenant_a, hospital_a)
     assert_hospital_operating_facility_mapping(tenant_b, hospital_b)
     print("Verified Hospital A and B each own one tenant-scoped Hospital CareFacility and one primary physical Hospital site.")
+
+    asset_permission_codes = {"asset.read", "asset.manage"}
+    if not asset_permission_codes.issubset(assignable_codes):
+        raise AssertionError(
+            "Tenant-wide HospitalAdmin cannot delegate the explicitly governed asset inventory permissions: "
+            f"{sorted(asset_permission_codes - assignable_codes)!r}"
+        )
+
+    asset_role = require_status(
+        "Create HospitalAdmin-delegated asset inventory role",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["shared"],
+            tenant_a,
+            {
+                "name": "CI Hospital Asset Inventory Manager",
+                "description": "Synthetic custom role for one hospital's equipment inventory.",
+                "permissionCodes": sorted(asset_permission_codes),
+                "reason": "Verify HospitalAdmin can delegate asset access without inheriting it.",
+            },
+        ),
+        201,
+    )
+    asset_role_code = asset_role.get("code")
+    if (
+        not asset_role_code
+        or asset_role.get("isSystem") is not False
+        or set(asset_role.get("permissionCodes", [])) != asset_permission_codes
+    ):
+        raise AssertionError(f"Unexpected HospitalAdmin asset custom role: {asset_role!r}")
+
+    asset_membership_id = create_membership(
+        api,
+        tokens["shared"],
+        tenant_a,
+        issuer,
+        subjects["asset-inventory-manager"],
+        "FacilityViewer",
+    )
+    asset_assignment = require_status(
+        "Assign asset inventory role to one hospital",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{asset_membership_id}/role-assignments",
+            tokens["shared"],
+            tenant_a,
+            {
+                "roleCode": asset_role_code,
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Limit asset inventory access to Hospital A.",
+            },
+        ),
+        201,
+    )
+    if (
+        asset_assignment.get("roleCode") != asset_role_code
+        or asset_assignment.get("status") != "Active"
+        or asset_assignment.get("scopes") != [
+            {"scopeType": "Hospital", "hospitalId": hospital_a, "departmentId": None}
+        ]
+    ):
+        raise AssertionError(f"Asset assignment did not retain Hospital A-only scope: {asset_assignment!r}")
+
+    asset_route = f"/api/v1/hospitals/{hospital_a}/assets"
+    asset_created = require_status(
+        "Register synthetic asset with real Keycloak-issued custom-role identity",
+        api.call(
+            "POST",
+            asset_route,
+            tokens["asset-inventory-manager"],
+            tenant_a,
+            {
+                "assetTag": f"CI-ASSET-{suffix.upper()}",
+                "name": "Synthetic diagnostic imaging asset",
+                "category": "Imaging",
+                "manufacturer": "Synthetic Vendor",
+                "model": "SIM-100",
+                "serialNumber": f"SYNTH-{suffix.upper()}",
+                "acquiredOn": "2026-01-01",
+                "location": "Radiology",
+                "isActive": True,
+            },
+        ),
+        201,
+    )
+    asset_id = asset_created.get("id")
+    if not asset_id or asset_created.get("hospitalId") != hospital_a:
+        raise AssertionError(f"Asset creation escaped its selected hospital: {asset_created!r}")
+
+    asset_search = require_status(
+        "Search selected hospital asset inventory",
+        api.call(
+            "GET",
+            asset_route + f"?query={urllib.parse.quote(asset_created['assetTag'])}&page=1&pageSize=10",
+            tokens["asset-inventory-manager"],
+            tenant_a,
+        ),
+        200,
+    )
+    if (
+        asset_search.get("totalCount") != 1
+        or len(asset_search.get("items", [])) != 1
+        or asset_search["items"][0].get("id") != asset_id
+    ):
+        raise AssertionError(f"Asset search returned unexpected records: {asset_search!r}")
+
+    asset_updated = require_status(
+        "Update selected hospital asset inventory record",
+        api.call(
+            "PUT",
+            asset_route + f"/{asset_id}",
+            tokens["asset-inventory-manager"],
+            tenant_a,
+            {
+                "assetTag": asset_created["assetTag"],
+                "name": "Synthetic diagnostic imaging asset - updated",
+                "category": "Imaging",
+                "manufacturer": "Synthetic Vendor",
+                "model": "SIM-100",
+                "serialNumber": f"SYNTH-{suffix.upper()}",
+                "acquiredOn": "2026-01-01",
+                "location": "Radiology / Room 2",
+                "isActive": False,
+            },
+        ),
+        200,
+    )
+    if asset_updated.get("isActive") is not False:
+        raise AssertionError("Asset update did not persist its inactive state.")
+
+    expect_api_status(
+        "Asset operator cannot access sibling hospital outside assignment scope",
+        api, "GET", f"/api/v1/hospitals/{hospital_b}/assets",
+        tokens["asset-inventory-manager"], tenant_a, 404
+    )
+    expect_api_status(
+        "Baseline FacilityViewer cannot read assets without asset.read",
+        api, "GET", asset_route, tokens["facility-viewer"], tenant_a, 403
+    )
+    expect_api_status(
+        "Baseline HospitalAdmin cannot read assets merely by delegating a custom role",
+        api, "GET", asset_route, tokens["shared"], tenant_a, 403
+    )
+    tenant_admin_asset_role_attempt = api.call(
+        "POST",
+        roles_path,
+        tokens["tenant-a-admin"],
+        tenant_a,
+        {
+            "name": "CI TenantAdmin Asset Escalation Attempt",
+            "description": "TenantAdmin cannot delegate hospital asset inventory grants.",
+            "permissionCodes": sorted(asset_permission_codes),
+            "reason": "Verify TenantAdmin cannot self-delegate asset permissions.",
+        },
+    )
+    require_status("TenantAdmin cannot create an asset role", tenant_admin_asset_role_attempt, 403)
+
+    print(
+        "Verified real-Keycloak asset custom role: HospitalAdmin-only delegation, Hospital A scope, "
+        "asset registration/search/update and baseline/cross-hospital denials."
+    )
+
 
     run_facility_site_registry_acceptance(
         api, tokens, subjects, issuer, tenant_a, tenant_b, hospital_a, hospital_b, suffix
