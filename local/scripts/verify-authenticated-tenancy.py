@@ -2299,11 +2299,11 @@ def run() -> None:
         or due_items[0].get("assetId") != asset_id
         or due_items[0].get("serviceRecordId") != asset_service_record.get("id")
         or due_items[0].get("nextDueOn") != "2027-06-01"
-        or due_items[0].get("isActive") is not True
+        or due_items[0].get("isActive") is not False
     ):
         raise AssertionError(
             "Real-Keycloak service-due worklist did not return the latest operator-entered due date "
-            f"with the active asset state: {asset_service_due!r}"
+            f"with the persisted inactive asset state: {asset_service_due!r}"
         )
 
     # A later append without a next-due date supersedes the older dated entry.
