@@ -592,7 +592,7 @@ jobs:
           web_workspace="HeapCare.Web/src/features/facilities/HospitalAssetInventory.tsx"
           web_client="HeapCare.Web/src/api/heapcare.ts"
           web_tests="HeapCare.Web/src/features/facilities/HospitalAssetInventory.test.tsx"
-          local_acceptance="local/scripts/verify-authenticated-tenancy.py"
+          local_acceptance="HeapCare.Local/local/scripts/verify-authenticated-tenancy.py"
 
           grep -Fq 'MapGet("/service-due"' "$api_endpoint"
           grep -Fq 'ListServiceDueAsync' "$api_service"
