@@ -2083,7 +2083,7 @@ def run() -> None:
     assert_hospital_operating_facility_mapping(tenant_b, hospital_b)
     print("Verified Hospital A and B each own one tenant-scoped Hospital CareFacility and one primary physical Hospital site.")
 
-    asset_permission_codes = {"asset.read", "asset.manage"}
+    asset_permission_codes = {"asset.read", "asset.manage", "asset.service.read", "asset.service.record"}
     if not asset_permission_codes.issubset(assignable_codes):
         raise AssertionError(
             "Tenant-wide HospitalAdmin cannot delegate the explicitly governed asset inventory permissions: "
@@ -2215,9 +2215,76 @@ def run() -> None:
     if asset_updated.get("isActive") is not False:
         raise AssertionError("Asset update did not persist its inactive state.")
 
+    asset_service_route = asset_route + f"/{asset_id}/service-records"
+    invalid_service_record = api.call(
+        "POST",
+        asset_service_route,
+        tokens["asset-inventory-manager"],
+        tenant_a,
+        {
+            "activityType": "Preventive maintenance",
+            "referenceNumber": f"CI-WO-INVALID-{suffix}",
+            "providerName": "Synthetic Service Partner",
+            "performedOn": "2026-06-01",
+            "nextDueOn": "2026-05-31",
+            "summary": "Synthetic service record with an invalid next-due date.",
+            "notes": None,
+        },
+    )
+    require_status("Asset service record rejects a next-due date before the performed date", invalid_service_record, 400)
+
+    asset_service_record = require_status(
+        "Append hospital-scoped asset service history with a real Keycloak identity",
+        api.call(
+            "POST",
+            asset_service_route,
+            tokens["asset-inventory-manager"],
+            tenant_a,
+            {
+                "activityType": "Preventive maintenance",
+                "referenceNumber": f"CI-WO-{suffix}",
+                "providerName": "Synthetic Service Partner",
+                "performedOn": "2026-06-01",
+                "nextDueOn": "2027-06-01",
+                "summary": "Synthetic maintenance activity recorded for integration validation.",
+                "notes": "Inventory-only entry; not a calibration certificate or device-use authorization.",
+            },
+        ),
+        201,
+    )
+    if (
+        not asset_service_record.get("id")
+        or asset_service_record.get("assetId") != asset_id
+        or asset_service_record.get("hospitalId") != hospital_a
+        or asset_service_record.get("activityType") != "Preventive maintenance"
+    ):
+        raise AssertionError(f"Asset service history was not linked to the correct hospital asset: {asset_service_record!r}")
+
+    asset_service_history = require_status(
+        "List service history for the selected hospital asset",
+        api.call(
+            "GET",
+            asset_service_route + "?page=1&pageSize=10",
+            tokens["asset-inventory-manager"],
+            tenant_a,
+        ),
+        200,
+    )
+    if (
+        asset_service_history.get("totalCount") != 1
+        or len(asset_service_history.get("items", [])) != 1
+        or asset_service_history["items"][0].get("id") != asset_service_record["id"]
+    ):
+        raise AssertionError(f"Asset service-history list returned unexpected records: {asset_service_history!r}")
+
     expect_api_status(
         "Asset operator cannot access sibling hospital outside assignment scope",
         api, "GET", f"/api/v1/hospitals/{hospital_b}/assets",
+        tokens["asset-inventory-manager"], tenant_a, 404
+    )
+    expect_api_status(
+        "Asset operator cannot access sibling hospital service history",
+        api, "GET", f"/api/v1/hospitals/{hospital_b}/assets/{asset_id}/service-records",
         tokens["asset-inventory-manager"], tenant_a, 404
     )
     expect_api_status(
@@ -2228,6 +2295,14 @@ def run() -> None:
         "Baseline HospitalAdmin cannot read assets merely by delegating a custom role",
         api, "GET", asset_route, tokens["shared"], tenant_a, 403
     )
+    expect_api_status(
+        "Baseline HospitalAdmin cannot read asset service history without the service-read grant",
+        api, "GET", asset_service_route, tokens["shared"], tenant_a, 403
+    )
+    expect_api_status(
+        "Baseline HospitalAdmin cannot create asset service history without the service-record grant",
+        api, "POST", asset_service_route, tokens["shared"], tenant_a, 403
+    )
     tenant_admin_asset_role_attempt = api.call(
         "POST",
         roles_path,
@@ -2235,7 +2310,7 @@ def run() -> None:
         tenant_a,
         {
             "name": "CI TenantAdmin Asset Escalation Attempt",
-            "description": "TenantAdmin cannot delegate hospital asset inventory grants.",
+            "description": "TenantAdmin cannot delegate hospital asset inventory or service-history grants.",
             "permissionCodes": sorted(asset_permission_codes),
             "reason": "Verify TenantAdmin cannot self-delegate asset permissions.",
         },
@@ -2244,7 +2319,8 @@ def run() -> None:
 
     print(
         "Verified real-Keycloak asset custom role: HospitalAdmin-only delegation, Hospital A scope, "
-        "asset registration/search/update and baseline/cross-hospital denials."
+        "asset registration/search/update, append-only service-history create/list, invalid-date rejection "
+        "and baseline/cross-hospital denials."
     )
 
 
