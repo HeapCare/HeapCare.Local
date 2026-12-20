@@ -28,6 +28,7 @@ services:
       - "--config.file=/etc/prometheus/prometheus.yml"
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/heapcare-alerts.yml:/etc/prometheus/heapcare-alerts.yml:ro
       - compilecare-prometheus:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
