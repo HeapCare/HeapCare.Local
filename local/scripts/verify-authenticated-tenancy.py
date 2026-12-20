@@ -1286,7 +1286,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-requester", "clinician-reviewer", "tenant-admin-hospital-admin", "tenant-admin-negative-broad-hospital-admin", "tenant-admin-negative-clinical-user", "tenant-admin-negative-tenant-admin", "site-hospital-admin", "invitation-acceptance-e2e", "asset-inventory-manager")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-requester", "clinician-reviewer", "tenant-admin-hospital-admin", "tenant-admin-negative-broad-hospital-admin", "tenant-admin-negative-clinical-user", "tenant-admin-negative-tenant-admin", "site-hospital-admin", "invitation-acceptance-e2e", "asset-inventory-manager", "asset-service-reader")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -2281,6 +2281,160 @@ def run() -> None:
     ):
         raise AssertionError(f"Asset service-history list returned unexpected records: {asset_service_history!r}")
 
+    asset_service_due_route = asset_route + "/service-due?page=1&pageSize=10"
+    asset_service_due = require_status(
+        "Read the hospital-scoped service follow-up worklist with a real Keycloak identity",
+        api.call(
+            "GET",
+            asset_service_due_route,
+            tokens["asset-inventory-manager"],
+            tenant_a,
+        ),
+        200,
+    )
+    due_items = asset_service_due.get("items", [])
+    if (
+        asset_service_due.get("totalCount") != 1
+        or len(due_items) != 1
+        or due_items[0].get("assetId") != asset_id
+        or due_items[0].get("serviceRecordId") != asset_service_record.get("id")
+        or due_items[0].get("nextDueOn") != "2027-06-01"
+        or due_items[0].get("isActive") is not False
+    ):
+        raise AssertionError(
+            "Real-Keycloak service-due worklist did not return the latest operator-entered due date "
+            f"with the persisted inactive asset state: {asset_service_due!r}"
+        )
+
+    # A service-only operator can read follow-up history without receiving
+    # asset-register access or permission to append service activity.
+    service_reader_membership_id = create_membership(
+        api,
+        tokens["shared"],
+        tenant_a,
+        issuer,
+        subjects["asset-service-reader"],
+        "FacilityViewer",
+    )
+    service_reader_role = require_status(
+        "Create HospitalAdmin-delegated service-read-only role",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["shared"],
+            tenant_a,
+            {
+                "name": "CI Asset Service Reader",
+                "description": "Synthetic role for read-only asset service follow-up.",
+                "permissionCodes": ["asset.service.read"],
+                "reason": "Verify service follow-up can be read without asset register or record-write access.",
+            },
+        ),
+        201,
+    )
+    service_reader_assignment = require_status(
+        "Assign service-read-only role to Hospital A",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{service_reader_membership_id}/role-assignments",
+            tokens["shared"],
+            tenant_a,
+            {
+                "roleCode": service_reader_role["code"],
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Restrict service follow-up visibility to Hospital A.",
+            },
+        ),
+        201,
+    )
+    if (
+        service_reader_assignment.get("roleCode") != service_reader_role.get("code")
+        or service_reader_assignment.get("status") != "Active"
+        or service_reader_assignment.get("scopes") != [
+            {"scopeType": "Hospital", "hospitalId": hospital_a, "departmentId": None}
+        ]
+    ):
+        raise AssertionError(f"Service-reader assignment did not retain Hospital A scope: {service_reader_assignment!r}")
+
+    service_reader_due = require_status(
+        "Service-only operator reads the Hospital A due worklist",
+        api.call(
+            "GET",
+            asset_service_due_route,
+            tokens["asset-service-reader"],
+            tenant_a,
+        ),
+        200,
+    )
+    if (
+        service_reader_due.get("totalCount") != 1
+        or len(service_reader_due.get("items", [])) != 1
+        or service_reader_due["items"][0].get("assetId") != asset_id
+        or service_reader_due["items"][0].get("nextDueOn") != "2027-06-01"
+    ):
+        raise AssertionError(f"Service-only reader received an unexpected due worklist: {service_reader_due!r}")
+
+    expect_api_status(
+        "Service-only operator cannot read the main asset register",
+        api, "GET", asset_route, tokens["asset-service-reader"], tenant_a, 403
+    )
+    expect_api_status(
+        "Service-only operator cannot append service history",
+        api, "POST", asset_service_route, tokens["asset-service-reader"], tenant_a, 403,
+        {
+            "activityType": "Preventive maintenance",
+            "referenceNumber": f"CI-WO-SERVICE-READER-{suffix}",
+            "providerName": "Synthetic Service Partner",
+            "performedOn": "2026-06-01",
+            "nextDueOn": None,
+            "summary": "This service-only write attempt must be denied.",
+            "notes": None,
+        },
+    )
+    expect_api_status(
+        "Service-only operator cannot read sibling-hospital service follow-up",
+        api, "GET", f"/api/v1/hospitals/{hospital_b}/assets/service-due",
+        tokens["asset-service-reader"], tenant_a, 404
+    )
+
+    # A later append without a next-due date supersedes the older dated entry.
+    superseding_service_record = require_status(
+        "Append a newer service entry with no next-due date",
+        api.call(
+            "POST",
+            asset_service_route,
+            tokens["asset-inventory-manager"],
+            tenant_a,
+            {
+                "activityType": "Corrective maintenance",
+                "referenceNumber": f"CI-WO-CLEAR-{suffix}",
+                "providerName": "Synthetic Service Partner",
+                "performedOn": "2026-07-01",
+                "nextDueOn": None,
+                "summary": "Synthetic latest entry intentionally clears the previous next-due date.",
+                "notes": None,
+            },
+        ),
+        201,
+    )
+    due_after_clear = require_status(
+        "Re-read the service worklist after the latest entry clears its next-due date",
+        api.call(
+            "GET",
+            asset_service_due_route,
+            tokens["asset-inventory-manager"],
+            tenant_a,
+        ),
+        200,
+    )
+    if due_after_clear.get("totalCount") != 0 or due_after_clear.get("items"):
+        raise AssertionError(
+            "Service worklist retained an obsolete due date after the latest service entry cleared it: "
+            f"{due_after_clear!r}"
+        )
+
     expect_api_status(
         "Asset operator cannot access sibling hospital outside assignment scope",
         api, "GET", f"/api/v1/hospitals/{hospital_b}/assets",
@@ -2289,6 +2443,11 @@ def run() -> None:
     expect_api_status(
         "Asset operator cannot access sibling hospital service history",
         api, "GET", f"/api/v1/hospitals/{hospital_b}/assets/{asset_id}/service-records",
+        tokens["asset-inventory-manager"], tenant_a, 404
+    )
+    expect_api_status(
+        "Asset operator cannot access sibling hospital service-due list",
+        api, "GET", f"/api/v1/hospitals/{hospital_b}/assets/service-due",
         tokens["asset-inventory-manager"], tenant_a, 404
     )
     expect_api_status(
@@ -2302,6 +2461,10 @@ def run() -> None:
     expect_api_status(
         "Baseline HospitalAdmin cannot read asset service history without the service-read grant",
         api, "GET", asset_service_route, tokens["shared"], tenant_a, 403
+    )
+    expect_api_status(
+        "Baseline HospitalAdmin cannot read asset service due without the service-read grant",
+        api, "GET", asset_route + "/service-due", tokens["shared"], tenant_a, 403
     )
     expect_api_status(
         "Baseline HospitalAdmin cannot create asset service history without the service-record grant",
@@ -2323,8 +2486,8 @@ def run() -> None:
 
     print(
         "Verified real-Keycloak asset custom role: HospitalAdmin-only delegation, Hospital A scope, "
-        "asset registration/search/update, append-only service-history create/list, invalid-date rejection "
-        "and baseline/cross-hospital denials."
+        "asset registration/search/update, append-only service-history create/list, service-due worklist, "
+        "latest-entry due-date clearing, invalid-date rejection and baseline/cross-hospital denials."
     )
 
 
