@@ -1,0 +1,39 @@
+name: Prometheus configuration validation
+
+on:
+  pull_request:
+    paths:
+      - "local/observability/prometheus.yml"
+      - "local/observability/heapcare-alerts.yml"
+      - "local/docker-compose.observability.yml"
+      - ".github/workflows/validate-prometheus.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "local/observability/prometheus.yml"
+      - "local/observability/heapcare-alerts.yml"
+      - "local/docker-compose.observability.yml"
+      - ".github/workflows/validate-prometheus.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Prometheus alert rules
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/local/observability:/etc/prometheus:ro" \
+            prom/prometheus:v3.16.0 \
+            promtool check rules /etc/prometheus/heapcare-alerts.yml
+
+      - name: Validate complete Prometheus configuration
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/local/observability:/etc/prometheus:ro" \
+            prom/prometheus:v3.16.0 \
+            promtool check config /etc/prometheus/prometheus.yml
