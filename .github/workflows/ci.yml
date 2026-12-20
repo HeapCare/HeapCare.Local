@@ -73,7 +73,8 @@ jobs:
           PY
       - name: Validate Keycloak realm import
         run: |
-          python -m py_compile local/scripts/configure-keycloak.py local/scripts/provision-kibana-data-view.py local/scripts/verify-authenticated-tenancy.py local/scripts/verify-postgres-backup-restore.py
+          python -m py_compile local/scripts/configure-keycloak.py local/scripts/provision-kibana-data-view.py local/scripts/verify-authenticated-tenancy.py local/scripts/backup_integrity.py local/scripts/test_backup_integrity.py local/scripts/verify-postgres-backup-restore.py
+          python local/scripts/test_backup_integrity.py
           python -m json.tool local/keycloak/compilecare-realm.json > /dev/null
           python - <<'PY'
           import json
