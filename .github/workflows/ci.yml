@@ -1521,7 +1521,7 @@ jobs:
           bash local/scripts/verify-stack.sh
 
       - name: Prepare Node and Playwright before time-sensitive acceptance fixtures
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
