@@ -1,0 +1,36 @@
+groups:
+  - name: heapcare-infrastructure-availability
+    interval: 30s
+    rules:
+      - alert: HeapCareApiUnavailable
+        expr: up{job="heapcare-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: heapcare-api
+        annotations:
+          summary: HeapCare API scrape target is unavailable
+          description: Prometheus has failed to scrape the configured HeapCare API target for at least two minutes.
+          runbook: Check the API container health and logs, PostgreSQL availability, recent deployments and network/DNS connectivity from Prometheus. Restore service before treating this as a resolved alert.
+
+      - alert: HeapCareApiScrapeTargetMissing
+        expr: absent(up{job="heapcare-api"})
+        for: 2m
+        labels:
+          severity: critical
+          service: heapcare-api
+        annotations:
+          summary: HeapCare API scrape target is missing
+          description: Prometheus has no configured or discoverable target for the HeapCare API job.
+          runbook: Verify local/observability/prometheus.yml and the API service target. Confirm that the Prometheus configuration was mounted and reloaded.
+
+      - alert: HeapCareTelemetryCollectorUnavailable
+        expr: up{job="heapcare-otel-collector"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          service: heapcare-otel-collector
+        annotations:
+          summary: OpenTelemetry Collector scrape target is unavailable
+          description: Prometheus has failed to scrape the HeapCare OpenTelemetry Collector metrics endpoint for at least two minutes.
+          runbook: Check the collector container health and logs, validate its configuration, and verify the collector Prometheus exporter is listening on port 8889.
