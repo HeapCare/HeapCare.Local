@@ -909,6 +909,251 @@ def run_facility_site_registry_acceptance(
     )
 
 
+def run_procurement_vendor_registry_acceptance(
+    api: Api,
+    tokens: dict[str, str],
+    subjects: dict[str, str],
+    issuer: str,
+    tenant_id: str,
+    hospital_a: str,
+    hospital_b: str,
+    suffix: str,
+) -> dict[str, str]:
+    """Verify HospitalAdmin-only vendor delegation and real OIDC hospital isolation."""
+    roles_path = "/api/v1/tenant/roles"
+    vendor_permissions = ["procurement.vendor.read", "procurement.vendor.manage"]
+
+    custom_role = require_status(
+        "HospitalAdmin creates an explicit custom role for vendor master access",
+        api.call(
+            "POST",
+            roles_path,
+            tokens["shared"],
+            tenant_id,
+            {
+                "name": "CI Hospital Procurement Vendor Manager",
+                "description": "Synthetic-only hospital-scoped vendor directory permission fixture.",
+                "permissionCodes": vendor_permissions,
+                "reason": "Verify explicit HospitalAdmin delegation of procurement vendor permissions.",
+            },
+        ),
+        201,
+    )
+    if (
+        custom_role.get("isSystem") is not False
+        or set(custom_role.get("permissionCodes", [])) != set(vendor_permissions)
+    ):
+        raise AssertionError(f"Unexpected procurement vendor custom-role response: {custom_role!r}")
+
+    membership = require_status(
+        "HospitalAdmin creates a separate vendor operator membership scoped to Hospital A",
+        api.call(
+            "POST",
+            "/api/v1/tenant/memberships",
+            tokens["shared"],
+            tenant_id,
+            {
+                "issuer": issuer,
+                "subject": subjects["vendor-manager"],
+                "role": "FacilityViewer",
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+            },
+        ),
+        201,
+    )
+    membership_id = membership.get("id")
+    if not membership_id:
+        raise AssertionError("The vendor operator membership returned no ID.")
+
+    assignment = require_status(
+        "HospitalAdmin assigns the vendor custom role only to Hospital A",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{membership_id}/role-assignments",
+            tokens["shared"],
+            tenant_id,
+            {
+                "roleCode": custom_role["code"],
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+                "effectiveFromUtc": None,
+                "effectiveUntilUtc": None,
+                "reason": "Assign the vendor directory operator only to Hospital A.",
+            },
+        ),
+        201,
+    )
+    if assignment.get("status") != "Active" or not any(
+        scope.get("scopeType") == "Hospital" and scope.get("hospitalId") == hospital_a
+        for scope in assignment.get("scopes", [])
+    ):
+        raise AssertionError(f"Vendor operator assignment is not active and Hospital A scoped: {assignment!r}")
+
+    context = require_status(
+        "Vendor manager reads its persisted Keycloak tenant context",
+        api.call(
+            "GET",
+            "/api/v1/me/tenant-contexts?page=1&pageSize=50",
+            tokens["vendor-manager"],
+            tenant_id,
+        ),
+        200,
+    )
+    vendor_context = next(
+        (item for item in context.get("items", []) if item.get("tenantId") == tenant_id),
+        None,
+    )
+    vendor_assignment = next(
+        (
+            item for item in (vendor_context or {}).get("roleAssignments", [])
+            if item.get("status") == "Active"
+            and set(vendor_permissions).issubset(set(item.get("permissions", [])))
+            and any(
+                scope.get("scopeType") == "Hospital"
+                and scope.get("hospitalId") == hospital_a
+                for scope in item.get("scopes", [])
+            )
+        ),
+        None,
+    )
+    if vendor_assignment is None:
+        raise AssertionError(
+            "Vendor manager tenant context is missing one active Hospital-A-scoped role assignment "
+            f"containing both explicit vendor permissions: {vendor_context!r}"
+        )
+
+    collection = f"/api/v1/hospitals/{hospital_a}/procurement/vendors"
+    expect_api_status(
+        "Baseline HospitalAdmin cannot read the vendor directory by default",
+        api, "GET", collection, tokens["shared"], tenant_id, 403
+    )
+    expect_api_status(
+        "Baseline HospitalAdmin cannot create vendors by default",
+        api, "POST", collection, tokens["shared"], tenant_id, 403,
+        {
+            "code": f"DENIED-{suffix.upper()}",
+            "name": "Must Not Be Created",
+            "category": "Synthetic supplies",
+            "isActive": True,
+        },
+    )
+    expect_api_status(
+        "TenantAdmin cannot read hospital vendor records by default",
+        api, "GET", collection, tokens["tenant-a-admin"], tenant_id, 403
+    )
+
+    vendor_code = f"CI-VENDOR-{suffix.upper()}"
+    vendor_name = "CI Vendor Registry"
+    created = require_status(
+        "Hospital-A-scoped vendor manager creates a synthetic vendor",
+        api.call(
+            "POST",
+            collection,
+            tokens["vendor-manager"],
+            tenant_id,
+            {
+                "code": vendor_code.lower(),
+                "name": vendor_name,
+                "category": "Medical supplies",
+                "isActive": True,
+            },
+        ),
+        201,
+    )
+    vendor_id = created.get("id")
+    if not vendor_id or created.get("code") != vendor_code:
+        raise AssertionError(f"Vendor create did not normalize and persist its code: {created!r}")
+
+    listed = require_status(
+        "Hospital-A-scoped vendor manager searches its vendor directory",
+        api.call(
+            "GET",
+            collection + "?query=CI-VENDOR&page=1&pageSize=10",
+            tokens["vendor-manager"],
+            tenant_id,
+        ),
+        200,
+    )
+    if (
+        listed.get("totalCount") != 1
+        or not any(item.get("id") == vendor_id for item in listed.get("items", []))
+    ):
+        raise AssertionError(f"Vendor search returned an unexpected hospital-scoped page: {listed!r}")
+
+    expect_api_status(
+        "Hospital-A vendor code uniqueness rejects a duplicate",
+        api, "POST", collection, tokens["vendor-manager"], tenant_id, 409,
+        {
+            "code": vendor_code,
+            "name": "Duplicate vendor",
+            "category": "Medical supplies",
+            "isActive": True,
+        },
+    )
+    expect_api_status(
+        "Vendor validation rejects a blank code",
+        api, "POST", collection, tokens["vendor-manager"], tenant_id, 400,
+        {"code": " ", "name": "Invalid vendor", "category": "Other", "isActive": True},
+    )
+
+    updated = require_status(
+        "Vendor manager changes the active state of its Hospital A vendor",
+        api.call(
+            "PUT",
+            collection + f"/{vendor_id}",
+            tokens["vendor-manager"],
+            tenant_id,
+            {
+                "code": vendor_code,
+                "name": vendor_name,
+                "category": "Medical supplies",
+                "isActive": False,
+            },
+        ),
+        200,
+    )
+    if updated.get("isActive") is not False:
+        raise AssertionError(f"Vendor active state did not persist: {updated!r}")
+
+    expect_api_status(
+        "Hospital-A vendor manager cannot read sibling Hospital B vendor records",
+        api, "GET",
+        f"/api/v1/hospitals/{hospital_b}/procurement/vendors",
+        tokens["vendor-manager"], tenant_id, 404
+    )
+    expect_api_status(
+        "Hospital-A vendor manager cannot create records in sibling Hospital B",
+        api, "POST",
+        f"/api/v1/hospitals/{hospital_b}/procurement/vendors",
+        tokens["vendor-manager"], tenant_id, 404,
+        {
+            "code": f"CROSS-{suffix.upper()}",
+            "name": "Cross-hospital denial",
+            "category": "Synthetic supplies",
+            "isActive": True,
+        },
+    )
+
+    tenant_admin_attempt = api.call(
+        "POST",
+        roles_path,
+        tokens["tenant-a-admin"],
+        tenant_id,
+        {
+            "name": "CI TenantAdmin vendor escalation attempt",
+            "description": "TenantAdmin must not delegate hospital procurement vendor access.",
+            "permissionCodes": vendor_permissions,
+            "reason": "Verify procurement vendor delegation remains HospitalAdmin-only.",
+        },
+    )
+    require_status("TenantAdmin cannot define a vendor permission role", tenant_admin_attempt, 403)
+
+    print(
+        "Verified real-Keycloak HospitalAdmin-only vendor delegation, Hospital A scoped create/search/update, "
+        "audit-ready custom role, baseline and TenantAdmin denial, and sibling-hospital isolation."
+    )
+    return {"vendorCode": vendor_code, "vendorName": vendor_name}
+
+
 def create_department(api: Api, token: str, tenant_id: str, hospital_id: str, name: str, code: str) -> str:
     body = require_status(
         f"Create department {code}",
@@ -1286,7 +1531,7 @@ def run() -> None:
     password = secrets.token_urlsafe(24)
     usernames = {
         name: f"heapcare-ci-{name}-{suffix}"
-        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-requester", "clinician-reviewer", "tenant-admin-hospital-admin", "tenant-admin-negative-broad-hospital-admin", "tenant-admin-negative-clinical-user", "tenant-admin-negative-tenant-admin", "site-hospital-admin", "invitation-acceptance-e2e", "asset-inventory-manager", "asset-service-reader")
+        for name in ("platform", "tenant-a-admin", "tenant-b-admin", "shared", "facility-viewer", "facility-manager", "patient-registrar", "clinical-user", "clinical-unverified", "custom-role-user", "delegated-admin", "identity-lifecycle", "invitation-user", "invitation-lifecycle", "ipd-coordinator", "clinician-requester", "clinician-reviewer", "tenant-admin-hospital-admin", "tenant-admin-negative-broad-hospital-admin", "tenant-admin-negative-clinical-user", "tenant-admin-negative-tenant-admin", "site-hospital-admin", "invitation-acceptance-e2e", "asset-inventory-manager", "asset-service-reader", "vendor-manager")
     }
     subjects: dict[str, str] = {}
     tokens: dict[str, str] = {}
@@ -2490,6 +2735,10 @@ def run() -> None:
         "latest-entry due-date clearing, invalid-date rejection and baseline/cross-hospital denials."
     )
 
+
+    vendor_registry_fixture = run_procurement_vendor_registry_acceptance(
+        api, tokens, subjects, issuer, tenant_a, hospital_a, hospital_b, suffix
+    )
 
     run_facility_site_registry_acceptance(
         api, tokens, subjects, issuer, tenant_a, tenant_b, hospital_a, hospital_b, suffix
@@ -6951,6 +7200,8 @@ RETURNING "RoleAssignmentId";
                 "hospitalBId": hospital_b,
                 "departmentAId": department_a,
                 "facilityViewerMembershipId": role_memberships["FacilityViewer"],
+                "vendorCode": vendor_registry_fixture["vendorCode"],
+                "vendorName": vendor_registry_fixture["vendorName"],
                 "queueEntryId": queue_entry_id,
                 "queueTokenNumber": in_progress_queue_entry.get("tokenNumber"),
                 "queueDateLocal": in_progress_queue_entry.get("queueDateLocal"),
@@ -7013,6 +7264,7 @@ RETURNING "RoleAssignmentId";
         "patient-registrar",
         "clinical-user",
         "ipd-coordinator",
+        "vendor-manager",
     }
     configured_browser_roles = browser_manifest.get("users", {})
     if not required_browser_roles.issubset(configured_browser_roles):
