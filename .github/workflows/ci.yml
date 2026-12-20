@@ -24,8 +24,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: heapcare-local-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # PR updates replace older runs for the same PR. Main pushes and manual runs
+  # use unique run IDs so a later push cannot cancel mainline release evidence.
+  group: heapcare-local-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   validate:
     runs-on: ubuntu-latest
