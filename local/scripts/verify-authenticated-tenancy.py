@@ -1002,8 +1002,24 @@ def run_procurement_vendor_registry_acceptance(
         (item for item in context.get("items", []) if item.get("tenantId") == tenant_id),
         None,
     )
-    if vendor_context is None or not set(vendor_permissions).issubset(set(vendor_context.get("permissions", []))):
-        raise AssertionError(f"Vendor manager context is missing its explicit permission assignment: {vendor_context!r}")
+    vendor_assignment = next(
+        (
+            item for item in (vendor_context or {}).get("roleAssignments", [])
+            if item.get("status") == "Active"
+            and set(vendor_permissions).issubset(set(item.get("permissions", [])))
+            and any(
+                scope.get("scopeType") == "Hospital"
+                and scope.get("hospitalId") == hospital_a
+                for scope in item.get("scopes", [])
+            )
+        ),
+        None,
+    )
+    if vendor_assignment is None:
+        raise AssertionError(
+            "Vendor manager tenant context is missing one active Hospital-A-scoped role assignment "
+            f"containing both explicit vendor permissions: {vendor_context!r}"
+        )
 
     collection = f"/api/v1/hospitals/{hospital_a}/procurement/vendors"
     expect_api_status(
