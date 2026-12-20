@@ -17,6 +17,8 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
+
+from backup_integrity import sha256_file, verify_sha256_match
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -157,16 +159,31 @@ def main() -> int:
             if not archive_path.is_file() or archive_path.stat().st_size == 0:
                 raise RuntimeError("PostgreSQL produced an empty logical backup archive.")
 
-            checksum = hashlib.sha256()
-            with archive_path.open("rb") as archive:
-                for chunk in iter(lambda: archive.read(1024 * 1024), b""):
-                    checksum.update(chunk)
-            digest = checksum.hexdigest()
+            digest = sha256_file(archive_path)
             print(f"Backup archive created (SHA-256: {digest}).")
 
             print("Copying the archive into the PostgreSQL container for validation...")
             run(compose + ["cp", str(archive_path), f"postgres:{container_archive}"])
             container_archive_copied = True
+
+            print("Verifying the copied archive checksum inside PostgreSQL...")
+            remote_digest_result = run(
+                compose + [
+                    "exec", "-T", "postgres", "sh", "-ec",
+                    'sha256sum "$1" | awk \'{print $1}\'',
+                    "sh", container_archive,
+                ]
+            )
+            remote_digest = remote_digest_result.stdout.decode(
+                "utf-8", errors="replace"
+            ).strip()
+            try:
+                verify_sha256_match(digest, remote_digest)
+            except ValueError as error:
+                raise RuntimeError(
+                    "Post-copy backup archive integrity check failed; restore was not attempted."
+                ) from error
+            print("PASS: local and PostgreSQL-container SHA-256 checksums match.")
 
             listed = run(
                 compose + ["exec", "-T", "postgres", "pg_restore", "--list", container_archive]
