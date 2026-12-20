@@ -26,14 +26,14 @@ jobs:
 
       - name: Validate Prometheus alert rules
         run: |
-          docker run --rm \
+          docker run --rm --entrypoint=promtool \
             -v "$GITHUB_WORKSPACE/local/observability:/etc/prometheus:ro" \
             prom/prometheus:v3.16.0 \
-            promtool check rules /etc/prometheus/heapcare-alerts.yml
+            check rules /etc/prometheus/heapcare-alerts.yml
 
       - name: Validate complete Prometheus configuration
         run: |
-          docker run --rm \
+          docker run --rm --entrypoint=promtool \
             -v "$GITHUB_WORKSPACE/local/observability:/etc/prometheus:ro" \
             prom/prometheus:v3.16.0 \
-            promtool check config /etc/prometheus/prometheus.yml
+            check config /etc/prometheus/prometheus.yml
