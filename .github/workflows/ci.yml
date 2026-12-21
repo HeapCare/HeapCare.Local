@@ -683,6 +683,34 @@ jobs:
           grep -Fq 'await duplicateCheckRelease;' "$spec"
           echo "Exact Web revision includes stale duplicate-review invalidation and delayed-response regression."
 
+      - name: Verify tenant audit workspace and real-Keycloak scope contract
+        if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/tenant-audit-workspace-real-oidc-20261220') || github.ref == 'refs/heads/test/tenant-audit-workspace-real-oidc-20261220'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          api_audit="HeapCare.Api/src/HeapCare.Api/Endpoints/AuditEndpoints.cs"
+          web_app="HeapCare.Web/src/app/App.tsx"
+          web_routes="HeapCare.Web/src/app/workspaceRoutes.ts"
+          web_workspace="HeapCare.Web/src/features/audit/AuditEventWorkspace.tsx"
+          web_client="HeapCare.Web/src/api/heapcare.ts"
+          web_scope_test="HeapCare.Web/src/app/workspaceSelection.test.ts"
+          web_browser="HeapCare.Web/e2e-real/tenant-audit-workspace.spec.ts"
+
+          grep -Fq 'RequireAuthorization(AuthorizationPolicies.AuditRead)' "$api_audit"
+          grep -Fq 'hasTenantScopedPermission(selectedContext?.roleAssignments, "audit.read")' "$web_app"
+          grep -Fq 'AuditEventWorkspace' "$web_app"
+          grep -Fq '"audit"' "$web_routes"
+          grep -Fq 'Tenant audit events' "$web_workspace"
+          grep -Fq 'listAuditEvents' "$web_client"
+          grep -Fq 'allows audit visibility only when audit.read and Tenant scope belong to one active assignment' "$web_scope_test"
+          grep -Fq 'real Keycloak tenant-wide HospitalAdmin can query audit metadata and FacilityViewer cannot discover it' "$web_browser"
+          if grep -Fq 'item.resourceId' "$web_workspace"; then
+            echo "Audit workspace must not render resource identifiers."
+            exit 1
+          fi
+
+          echo "Tenant audit workspace retains server- and client-side scope guards."
+
       - name: Verify procurement vendor registry real-OIDC candidate
         if: (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'test/procurement-vendor-registry-real-oidc-20261220') || github.ref == 'refs/heads/test/procurement-vendor-registry-real-oidc-20261220'
         shell: bash
