@@ -7342,6 +7342,155 @@ RETURNING "RoleAssignmentId";
 
     print("Prepared persisted-role OIDC identities, synthetic OPD visits/invoices, and the explicitly scoped billing patient identity + ledger real-browser fixture.")
 
+    # Verify ADR-022 ICD-10 / SNOMED-CT structured diagnosis endpoints with real Keycloak identities
+    chart_diag_role = require_status(
+        "HospitalAdmin creates Hospital A scoped clinical-chart diagnosis custom role",
+        api.call(
+            "POST",
+            "/api/v1/tenant/roles",
+            tokens["shared"],
+            tenant_a,
+            {
+                "name": "CI Clinical Chart Diagnosis Manager",
+                "description": "Synthetic-only ADR-022 structured diagnosis role.",
+                "permissionCodes": ["clinical.chart.read", "clinical.chart.manage"],
+                "reason": "Real-Keycloak ADR-022 structured diagnosis acceptance",
+            },
+        ),
+        201,
+    )
+    chart_diag_assignment = require_status(
+        "HospitalAdmin assigns clinical-chart diagnosis role to verified ClinicalUser in Hospital A",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments",
+            tokens["shared"],
+            tenant_a,
+            {
+                "roleCode": chart_diag_role["code"],
+                "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
+                "reason": "Enable ADR-022 structured diagnosis API acceptance",
+            },
+        ),
+        201,
+    )
+    diag_base_path = f"/api/v1/hospitals/{hospital_a}/clinical/patients/{clinical_patient_id}/chart/diagnoses"
+    created_diag = require_status(
+        "Verified ClinicalUser creates ICD-10 structured diagnosis",
+        api.call(
+            "POST",
+            diag_base_path,
+            tokens["clinical-user"],
+            tenant_a,
+            {
+                "encounterId": clinical_encounter_id,
+                "admissionId": None,
+                "terminologySystem": "ICD-10",
+                "code": "J18.9",
+                "displayTerm": "Pneumonia, unspecified organism",
+                "diagnosisRole": "Primary",
+                "clinicalStatus": "Confirmed",
+            },
+        ),
+        201,
+    )
+    listed_diags = require_status(
+        "Verified ClinicalUser lists structured diagnoses",
+        api.call("GET", diag_base_path, tokens["clinical-user"], tenant_a),
+        200,
+    )
+    if not any(item.get("id") == created_diag.get("id") and item.get("code") == "J18.9" for item in listed_diags):
+        raise AssertionError("Created ICD-10 structured diagnosis was not returned by GET /chart/diagnoses.")
+    corrected_diag = require_status(
+        "Verified ClinicalUser appends SNOMED-CT diagnosis correction",
+        api.call(
+            "POST",
+            f"{diag_base_path}/{created_diag['id']}/correct",
+            tokens["clinical-user"],
+            tenant_a,
+            {
+                "terminologySystem": "SNOMED-CT",
+                "code": "233604007",
+                "displayTerm": "Pneumonia",
+                "diagnosisRole": "Primary",
+                "clinicalStatus": "Confirmed",
+                "correctionReason": "Refined with SNOMED-CT concept",
+            },
+        ),
+        201,
+    )
+    if corrected_diag.get("amendsDiagnosisId") != created_diag.get("id"):
+        raise AssertionError("Corrected structured diagnosis did not preserve AmendsDiagnosisId.")
+    require_status(
+        "FacilityViewer is denied structured diagnosis read",
+        api.call("GET", diag_base_path, tokens["facility-viewer"], tenant_a),
+        403,
+    )
+    cross_hosp_status, _, _ = api.call(
+        "POST",
+        f"/api/v1/hospitals/{hospital_b}/clinical/patients/{clinical_patient_id}/chart/diagnoses",
+        tokens["clinical-user"],
+        tenant_a,
+        {
+            "encounterId": None,
+            "admissionId": None,
+            "terminologySystem": "ICD-10",
+            "code": "J06.9",
+            "displayTerm": "Acute upper respiratory infection",
+            "diagnosisRole": "Primary",
+            "clinicalStatus": "Provisional",
+        },
+    )
+    if cross_hosp_status not in (403, 404):
+        raise AssertionError(
+            f"ClinicalUser cross-hospital structured diagnosis write on Hospital B: expected 403 or 404, received {cross_hosp_status}"
+        )
+    # Verify #200 IPD governed delegation: bed-board/reserve are delegable by HospitalAdmin while admission/bed-transfer remain SOP-gated (403)
+    require_status(
+        "HospitalAdmin can configure an explicit governed IPD bed-board role (#200)",
+        api.call(
+            "POST",
+            "/api/v1/tenant/roles",
+            tokens["shared"],
+            tenant_a,
+            {
+                "name": "CI Governed IPD Bed Board Role",
+                "description": "Verifies #200 IPD bed-board permissions are delegable under explicit hospital governance.",
+                "permissionCodes": ["inpatient.bed.board.read", "inpatient.bed.reserve"],
+                "reason": "Real-Keycloak #200 IPD governed delegation verification",
+            },
+        ),
+        201,
+    )
+    require_status(
+        "HospitalAdmin still cannot delegate SOP-gated inpatient.admit without #200 operational approval",
+        api.call(
+            "POST",
+            "/api/v1/tenant/roles",
+            tokens["shared"],
+            tenant_a,
+            {
+                "name": "CI Blocked IPD Admit Role",
+                "description": "Verifies inpatient.admit remains denied until #200 SOP approval.",
+                "permissionCodes": ["inpatient.read", "inpatient.admit"],
+                "reason": "Real-Keycloak #200 IPD SOP gate verification",
+            },
+        ),
+        403,
+    )
+    require_status(
+        "Revoke temporary clinical-chart diagnosis assignment after API acceptance",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments/{chart_diag_assignment['id']}/revoke",
+            tokens["shared"],
+            tenant_a,
+            {"reason": "Restore ClinicalUser baseline before Playwright browser suite"},
+        ),
+        200,
+    )
+    print("Verified real-Keycloak ADR-022 ICD-10/SNOMED-CT structured diagnoses, append-only correction, cross-hospital isolation, and #200 IPD governed delegation.")
+
     print("Verified real Keycloak-issued tokens against HeapCare.Api issuer/audience validation.")
     print("Verified real Keycloak-issued identities for all five persisted tenant roles and server-derived role permissions.")
     print("Verified hospital data isolation, cross-tenant membership mutation denial, and membership revocation/reactivation.")
