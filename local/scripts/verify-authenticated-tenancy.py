@@ -7359,7 +7359,7 @@ RETURNING "RoleAssignmentId";
         ),
         201,
     )
-    require_status(
+    chart_diag_assignment = require_status(
         "HospitalAdmin assigns clinical-chart diagnosis role to verified ClinicalUser in Hospital A",
         api.call(
             "POST",
@@ -7369,7 +7369,7 @@ RETURNING "RoleAssignmentId";
             {
                 "roleCode": chart_diag_role["code"],
                 "scopes": [{"scopeType": "Hospital", "hospitalId": hospital_a}],
-                "reason": "Enable ADR-022 structured diagnosis browser and API acceptance",
+                "reason": "Enable ADR-022 structured diagnosis API acceptance",
             },
         ),
         201,
@@ -7477,6 +7477,17 @@ RETURNING "RoleAssignmentId";
             },
         ),
         403,
+    )
+    require_status(
+        "Revoke temporary clinical-chart diagnosis assignment after API acceptance",
+        api.call(
+            "POST",
+            f"/api/v1/tenant/memberships/{role_memberships['ClinicalUser']}/role-assignments/{chart_diag_assignment['id']}/revoke",
+            tokens["shared"],
+            tenant_a,
+            {"reason": "Restore ClinicalUser baseline before Playwright browser suite"},
+        ),
+        200,
     )
     print("Verified real-Keycloak ADR-022 ICD-10/SNOMED-CT structured diagnoses, append-only correction, cross-hospital isolation, and #200 IPD governed delegation.")
 
