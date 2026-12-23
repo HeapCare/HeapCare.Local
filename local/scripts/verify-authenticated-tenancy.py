@@ -7493,10 +7493,10 @@ RETURNING "RoleAssignmentId";
 
     # Explicit Wave 1-4 real-Keycloak least-privilege and activation-gate boundary verification
     for label, method, path, payload in [
-        ("Wave 1 Pharmacy inventory/dispensing", "GET", f"/api/v1/hospitals/{hospital_a}/pharmacy/inventory", None),
+        ("Wave 1 Pharmacy inventory/dispensing", "GET", f"/api/v1/hospitals/{hospital_a}/pharmacy/inventory/lots", None),
         ("Wave 1 Procurement POs", "GET", f"/api/v1/hospitals/{hospital_a}/procurement/purchase-orders", None),
-        ("Wave 1 Billing deposits", "GET", f"/api/v1/hospitals/{hospital_a}/billing/deposits", None),
-        ("Wave 1 IPD bed board", "GET", f"/api/v1/hospitals/{hospital_a}/ipd/beds/board", None),
+        ("Wave 1 Billing deposits", "GET", f"/api/v1/hospitals/{hospital_a}/billing/patients/{clinical_patient_id}/deposit", None),
+        ("Wave 1 IPD bed occupancy", "GET", f"/api/v1/hospitals/{hospital_a}/inpatient/beds/occupancy", None),
         ("Wave 1 Nursing census", "GET", f"/api/v1/hospitals/{hospital_a}/nursing/census", None),
         ("Wave 2 Security break-glass", "GET", "/api/v1/governance/break-glass", None),
         ("Wave 2 Privacy DSRs", "GET", "/api/v1/governance/data-subject-requests", None),
