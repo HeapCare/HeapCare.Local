@@ -7491,6 +7491,39 @@ RETURNING "RoleAssignmentId";
     )
     print("Verified real-Keycloak ADR-022 ICD-10/SNOMED-CT structured diagnoses, append-only correction, cross-hospital isolation, and #200 IPD governed delegation.")
 
+    # Explicit Wave 1-4 real-Keycloak least-privilege and activation-gate boundary verification
+    for label, method, path, payload in [
+        ("Wave 1 Pharmacy inventory/dispensing", "GET", f"/api/v1/hospitals/{hospital_a}/pharmacy/inventory", None),
+        ("Wave 1 Procurement POs", "GET", f"/api/v1/hospitals/{hospital_a}/procurement/purchase-orders", None),
+        ("Wave 1 Billing deposits", "GET", f"/api/v1/hospitals/{hospital_a}/billing/deposits", None),
+        ("Wave 1 IPD bed board", "GET", f"/api/v1/hospitals/{hospital_a}/ipd/beds/board", None),
+        ("Wave 1 Nursing census", "GET", f"/api/v1/hospitals/{hospital_a}/nursing/census", None),
+        ("Wave 2 Security break-glass", "GET", "/api/v1/governance/break-glass", None),
+        ("Wave 2 Privacy DSRs", "GET", "/api/v1/governance/data-subject-requests", None),
+        ("Wave 3 Insurance claims", "GET", f"/api/v1/hospitals/{hospital_a}/insurance/claims", None),
+        ("Wave 3 Accounting journals", "GET", f"/api/v1/hospitals/{hospital_a}/accounting/journals", None),
+        ("Wave 3 Quality indicators", "GET", f"/api/v1/hospitals/{hospital_a}/quality/indicators", None),
+        ("Wave 3 Analytics KPIs", "GET", f"/api/v1/hospitals/{hospital_a}/analytics/kpis", None),
+        ("Wave 3 Document templates", "GET", "/api/v1/platform-ops/templates", None),
+        ("Wave 4 Waitlist", "GET", f"/api/v1/hospitals/{hospital_a}/appointments/waitlist", None),
+    ]:
+        require_status(
+            f"FacilityViewer denied {label}",
+            api.call(method, path, tokens["facility-viewer"], tenant_a, payload),
+            403,
+        )
+
+    for gate_label, gate_path, gate_payload in [
+        ("M22 HR roster", f"/api/v1/hospitals/{hospital_a}/hr/roster", {"staffSubject": "s1", "shiftCode": "DAY", "shiftDate": today.isoformat()}),
+        ("M23 Portal link", f"/api/v1/hospitals/{hospital_a}/portal/link-requests", {"patientId": clinical_patient_id, "channel": "App"}),
+        ("M38 AI assist", f"/api/v1/hospitals/{hospital_a}/ai/suggestions", {"patientId": clinical_patient_id, "category": "Summary", "suggestionText": "Draft"}),
+        ("M39 IoT reading", f"/api/v1/hospitals/{hospital_a}/iot/readings", {"deviceCode": "DEV-1", "metricCode": "HR", "value": "72", "unit": "bpm"}),
+    ]:
+        gate_status, _, _ = api.call("POST", gate_path, tokens["shared"], tenant_a, gate_payload)
+        if gate_status not in (403, 409):
+            raise AssertionError(f"Expected 403/409 for gated {gate_label}, received {gate_status}")
+    print("Verified Wave 1-4 least-privilege 403 denials and M22/M23/M38/M39 activation-gate blocks.")
+
     print("Verified real Keycloak-issued tokens against HeapCare.Api issuer/audience validation.")
     print("Verified real Keycloak-issued identities for all five persisted tenant roles and server-derived role permissions.")
     print("Verified hospital data isolation, cross-tenant membership mutation denial, and membership revocation/reactivation.")
