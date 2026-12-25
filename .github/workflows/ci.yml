@@ -1464,7 +1464,7 @@ jobs:
           echo "IPD admission-request migration and designer are present in the exact API checkout: $(basename "$migration_file")"
 
       - name: Install .NET SDK for the shared observability projects
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '9.0.x'
 
