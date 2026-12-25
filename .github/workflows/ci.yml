@@ -2043,7 +2043,7 @@ jobs:
 
       - name: Upload real-OIDC HTML reports, screenshots and QA notes
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: heapcare-real-oidc-qa-${{ github.run_id }}
           path: |
