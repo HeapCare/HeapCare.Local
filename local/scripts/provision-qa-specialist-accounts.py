@@ -40,7 +40,7 @@ SPECIALIST_SPECS: list[dict[str, Any]] = [
         "description": "Least-privilege synthetic QA role for M06 IPD admission and bed operational workflows.",
         "permissions": ["facility.read", "inpatient.read", "inpatient.admit", "inpatient.bed.assign", "inpatient.bed.transfer", "inpatient.discharge"],
         "positiveEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/ipd/admissions",
-        "negativeEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/pharmacy/inventory",
+        "negativeEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/pharmacy/inventory/lots",
     },
     {
         "username": "qa.nurse",
@@ -55,7 +55,7 @@ SPECIALIST_SPECS: list[dict[str, Any]] = [
         "roleName": "QA Pharmacist",
         "description": "Least-privilege synthetic QA role for M14 Pharmacy hand-off, FEFO dispensing and inventory.",
         "permissions": ["facility.read", "patient.identity.read", "pharmacy.prescription.read", "pharmacy.prescription.manage", "pharmacy.dispense.manage", "pharmacy.inventory.read"],
-        "positiveEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/pharmacy/inventory",
+        "positiveEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/pharmacy/inventory/lots",
         "negativeEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/billing/service-items",
     },
     {
@@ -64,7 +64,7 @@ SPECIALIST_SPECS: list[dict[str, Any]] = [
         "description": "Least-privilege synthetic QA role for M20 Vendors, Requisitions, Quotations, POs, GRNs and stock.",
         "permissions": ["facility.read", "procurement.vendor.read", "procurement.vendor.manage", "procurement.requisition.read", "procurement.requisition.manage", "procurement.quotation.read", "procurement.purchase_order.read", "procurement.grn.read", "inventory.stock.read"],
         "positiveEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/procurement/vendors",
-        "negativeEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/pharmacy/inventory",
+        "negativeEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/pharmacy/inventory/lots",
     },
     {
         "username": "qa.diagnostics",
@@ -80,15 +80,15 @@ SPECIALIST_SPECS: list[dict[str, Any]] = [
         "description": "Least-privilege synthetic QA role for M18-M19, M26-M29 Insurance, GL, Quality, Safety, Legal and KPIs.",
         "permissions": ["facility.read", "insurance.claim.manage", "accounting.ledger.manage", "quality.nabh.manage", "safety.incident.manage", "legal.mlc.manage", "analytics.kpi.read"],
         "positiveEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/analytics/kpis",
-        "negativeEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/pharmacy/inventory",
+        "negativeEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/pharmacy/inventory/lots",
     },
     {
         "username": "qa.governance",
         "roleName": "QA Privacy Governance Reviewer",
         "description": "Least-privilege synthetic QA role for M31-M32 Security access reviews, privacy consent and DSRs.",
         "permissions": ["facility.read", "audit.read", "security.access_review.manage", "privacy.consent.manage", "privacy.dsr.manage"],
-        "positiveEndpoint": f"/api/v1/audit/events/",
-        "negativeEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/pharmacy/inventory",
+        "positiveEndpoint": f"/api/v1/governance/hospitals/{HOSPITAL_A_ID}/consents",
+        "negativeEndpoint": f"/api/v1/hospitals/{HOSPITAL_A_ID}/pharmacy/inventory/lots",
     },
 ]
 
@@ -293,7 +293,7 @@ def main() -> int:
             # Live positive + negative API authorization check with the specialist's own token
             s_tok = user_token(uname, spec_pass)
             s_hdr = {"Authorization": f"Bearer {s_tok}", "X-Tenant-Id": TENANT_A_ID}
-            pos_st, _ = http_json("GET", f"{API}{spec['positiveEndpoint']}", s_hdr)
+            pos_st, pos_body = http_json("GET", f"{API}{spec['positiveEndpoint']}", s_hdr)
             neg_st, _ = http_json("GET", f"{API}{spec['negativeEndpoint']}", s_hdr)
             report.append({
                 "username": uname,
@@ -302,7 +302,7 @@ def main() -> int:
                 "assignedPerms": valid_perms,
                 "skippedPerms": skipped_perms,
                 "membership": membership_status,
-                "positiveCheck": {"endpoint": spec["positiveEndpoint"], "status": pos_st},
+                "positiveCheck": {"endpoint": spec["positiveEndpoint"], "status": pos_st, **({"detail": pos_body.get("detail") if isinstance(pos_body, dict) else str(pos_body)[:160]} if pos_st >= 400 else {})},
                 "negativeCheck": {"endpoint": spec["negativeEndpoint"], "status": neg_st},
             })
 
