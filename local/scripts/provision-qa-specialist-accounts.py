@@ -245,7 +245,7 @@ def main() -> int:
                 _, ulist = http_json("GET", f"{KEYCLOAK_ADMIN}/admin/realms/{REALM}/users?username={uname}&exact=true", kc_hdr)
                 uid = ulist[0]["id"]
 
-            # Ensure custom role exists
+            # Ensure custom role exists AND updates permissions if definitions changed
             role_obj = existing_roles.get(rname)
             if not role_obj and valid_perms:
                 st, created_role = http_json("POST", f"{API}/api/v1/tenant/roles", api_hdr, body={
@@ -260,6 +260,18 @@ def main() -> int:
                 else:
                     report.append({"username": uname, "role": rname, "roleCreateStatus": st, "roleCreateError": created_role, "skippedPerms": skipped_perms})
                     continue
+            elif role_obj and valid_perms:
+                current_perms = set(role_obj.get("permissionCodes") or [])
+                if set(valid_perms) != current_perms:
+                    st, updated_role = http_json("PUT", f"{API}/api/v1/tenant/roles/{role_obj['id']}", api_hdr, body={
+                        "name": rname,
+                        "description": spec["description"],
+                        "permissionCodes": valid_perms,
+                        "reason": "Sync least-privilege synthetic QA role permissions after delegation update.",
+                    })
+                    if st == 200 and isinstance(updated_role, dict):
+                        role_obj = updated_role
+                        existing_roles[rname] = role_obj
 
             if not role_obj:
                 report.append({"username": uname, "role": rname, "status": "NO_ASSIGNABLE_PERMS", "skippedPerms": skipped_perms})
